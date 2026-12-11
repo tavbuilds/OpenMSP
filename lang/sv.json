@@ -1073,5 +1073,8 @@
   "Key pair generated": "Nyckelpar skapat",
   "Paste the public key in the control panel, then test the connection and save.": "Klistra in den publika nyckeln i panelen, testa sedan anslutningen och spara.",
   "Use my own key instead": "Använd min egen nyckel i stället",
-  "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "SSH-inloggningen misslyckades (:error). Med nyckel: är den publika nyckeln tillagd i panelen och har kontot SSH-åtkomst?"
+  "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "SSH-inloggningen misslyckades (:error). Med nyckel: är den publika nyckeln tillagd i panelen och har kontot SSH-åtkomst?",
+  "The host name :host is not valid.": "Värdnamnet :host är ogiltigt.",
+  "The username :user is not valid.": "Användarnamnet :user är ogiltigt.",
+  "The port must be between 1 and 65535.": "Porten måste vara mellan 1 och 65535."
 }

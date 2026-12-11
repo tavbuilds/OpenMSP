@@ -6,6 +6,8 @@ use App\Backups\BackupException;
 use App\Backups\BackupRunner;
 use App\Backups\DownloadBuilder;
 use App\Backups\KeyPair;
+use App\Backups\Scratch;
+use App\Backups\SftpTarget;
 use App\Backups\Shell;
 use App\Backups\SiteConnection;
 use App\Enums\BackupStatus;
@@ -450,5 +452,45 @@ class WordPressBackupTest extends TestCase
         } finally {
             $connection->close();
         }
+    }
+
+    public function test_a_host_or_login_cannot_smuggle_ssh_options(): void
+    {
+        foreach (['-oProxyCommand=touch /tmp/pwned', 'host name', 'a;b'] as $host) {
+            try {
+                new SftpTarget($host, 22, 'shop');
+                $this->fail('Accepted host '.$host);
+            } catch (BackupException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        try {
+            new SftpTarget('ftp.example', 22, '-oProxyCommand=x');
+            $this->fail('Accepted a username that starts with a dash');
+        } catch (BackupException) {
+            $this->addToAssertionCount(1);
+        }
+
+        $scratch = Scratch::make();
+        try {
+            [$command] = (new SftpTarget('ftp.example', 2222, 'shop', privateKey: 'key', hostKey: 'ftp.example ssh-ed25519 AAAA'))->sshCommand($scratch);
+        } finally {
+            $scratch->remove();
+        }
+        $this->assertSame(['-l', 'shop', '--', 'ftp.example'], array_slice($command, -4));
+
+        $this->actingAs(User::factory()->admin()->create());
+        Livewire::test(CreateBackupSite::class)
+            ->fillForm([
+                'name' => 'Evil',
+                'url' => 'https://evil.example',
+                'sftp_host' => '-oProxyCommand=touch /tmp/pwned',
+                'sftp_username' => '-x',
+                'sftp_password' => 'x',
+                'retention_days' => 183,
+            ])
+            ->call('create')
+            ->assertHasFormErrors(['sftp_host', 'sftp_username']);
     }
 }

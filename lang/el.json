@@ -1073,5 +1073,8 @@
   "Key pair generated": "Το ζεύγος κλειδιών δημιουργήθηκε",
   "Paste the public key in the control panel, then test the connection and save.": "Επικολλήστε το δημόσιο κλειδί στον πίνακα, μετά δοκιμάστε τη σύνδεση και αποθηκεύστε.",
   "Use my own key instead": "Χρήση δικού μου κλειδιού",
-  "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "Η σύνδεση SSH απέτυχε (:error). Με κλειδί: έχει προστεθεί το δημόσιο κλειδί στον πίνακα και έχει ο λογαριασμός πρόσβαση SSH;"
+  "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "Η σύνδεση SSH απέτυχε (:error). Με κλειδί: έχει προστεθεί το δημόσιο κλειδί στον πίνακα και έχει ο λογαριασμός πρόσβαση SSH;",
+  "The host name :host is not valid.": "Το όνομα διακομιστή :host δεν είναι έγκυρο.",
+  "The username :user is not valid.": "Το όνομα χρήστη :user δεν είναι έγκυρο.",
+  "The port must be between 1 and 65535.": "Η θύρα πρέπει να είναι μεταξύ 1 και 65535."
 }

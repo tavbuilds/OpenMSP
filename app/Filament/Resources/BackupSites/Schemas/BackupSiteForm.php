@@ -5,6 +5,7 @@ namespace App\Filament\Resources\BackupSites\Schemas;
 use App\Backups\BackupRunner;
 use App\Backups\BackupSettings;
 use App\Backups\KeyPair;
+use App\Backups\SftpTarget;
 use App\Backups\Shell;
 use App\Backups\SiteConnection;
 use App\Enums\BackupDatabaseMethod;
@@ -79,6 +80,7 @@ class BackupSiteForm
                         ->label(__('Host'))
                         ->required()
                         ->placeholder('ftp.example.nl')
+                        ->regex(SftpTarget::HOST_PATTERN)
                         ->live(onBlur: true)
                         ->afterStateUpdated(fn (Set $set) => $set('sftp_host_key', null)),
                     TextInput::make('sftp_port')
@@ -86,10 +88,13 @@ class BackupSiteForm
                         ->numeric()
                         ->required()
                         ->default(22)
+                        ->minValue(1)
+                        ->maxValue(65535)
                         ->live(onBlur: true)
                         ->afterStateUpdated(fn (Set $set) => $set('sftp_host_key', null)),
                     TextInput::make('sftp_username')
                         ->label(__('Username'))
+                        ->regex(SftpTarget::USERNAME_PATTERN)
                         ->required(),
                     Select::make('sftp_auth')
                         ->label(__('Log in with'))
@@ -293,7 +298,14 @@ class BackupSiteForm
             return;
         }
 
-        $connection = new SiteConnection($site, new Shell);
+        try {
+            $connection = new SiteConnection($site, new Shell);
+        } catch (Throwable $e) {
+            Notification::make()->title(__('Connection failed'))->body($e->getMessage())->danger()->send();
+
+            return;
+        }
+
         try {
             $connection->open();
             $set('sftp_host_key', $site->sftp_host_key);

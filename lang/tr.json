@@ -1073,5 +1073,8 @@
   "Key pair generated": "Anahtar çifti oluşturuldu",
   "Paste the public key in the control panel, then test the connection and save.": "Açık anahtarı kontrol paneline yapıştırın, sonra bağlantıyı test edip kaydedin.",
   "Use my own key instead": "Bunun yerine kendi anahtarımı kullan",
-  "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "SSH girişi başarısız oldu (:error). Anahtarla: açık anahtar kontrol paneline eklendi mi ve hesabın SSH erişimi var mı?"
+  "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "SSH girişi başarısız oldu (:error). Anahtarla: açık anahtar kontrol paneline eklendi mi ve hesabın SSH erişimi var mı?",
+  "The host name :host is not valid.": ":host sunucu adı geçersiz.",
+  "The username :user is not valid.": ":user kullanıcı adı geçersiz.",
+  "The port must be between 1 and 65535.": "Port 1 ile 65535 arasında olmalı."
 }

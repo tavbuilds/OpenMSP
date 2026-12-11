@@ -1073,5 +1073,8 @@
   "Key pair generated": "Para kluczy wygenerowana",
   "Paste the public key in the control panel, then test the connection and save.": "Wklej klucz publiczny w panelu, potem przetestuj połączenie i zapisz.",
   "Use my own key instead": "Użyj własnego klucza",
-  "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "Logowanie SSH nie powiodło się (:error). Z kluczem: czy klucz publiczny jest dodany w panelu i czy konto ma dostęp SSH?"
+  "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "Logowanie SSH nie powiodło się (:error). Z kluczem: czy klucz publiczny jest dodany w panelu i czy konto ma dostęp SSH?",
+  "The host name :host is not valid.": "Nazwa hosta :host jest nieprawidłowa.",
+  "The username :user is not valid.": "Nazwa użytkownika :user jest nieprawidłowa.",
+  "The port must be between 1 and 65535.": "Port musi mieścić się w zakresie 1–65535."
 }

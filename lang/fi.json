@@ -1073,5 +1073,8 @@
   "Key pair generated": "Avainpari luotu",
   "Paste the public key in the control panel, then test the connection and save.": "Liitä julkinen avain paneeliin, testaa sitten yhteys ja tallenna.",
   "Use my own key instead": "Käytä omaa avaintani",
-  "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "SSH-kirjautuminen epäonnistui (:error). Avaimella: onko julkinen avain lisätty paneeliin ja onko tilillä SSH-pääsy?"
+  "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "SSH-kirjautuminen epäonnistui (:error). Avaimella: onko julkinen avain lisätty paneeliin ja onko tilillä SSH-pääsy?",
+  "The host name :host is not valid.": "Palvelimen nimi :host ei kelpaa.",
+  "The username :user is not valid.": "Käyttäjätunnus :user ei kelpaa.",
+  "The port must be between 1 and 65535.": "Portin on oltava välillä 1–65535."
 }

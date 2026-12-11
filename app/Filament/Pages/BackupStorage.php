@@ -83,7 +83,8 @@ class BackupStorage extends Page implements HasSchemas
                     ->schema([
                         TextInput::make('host')
                             ->label(__('Host'))
-                            ->placeholder('u123456.your-storagebox.de'),
+                            ->placeholder('u123456.your-storagebox.de')
+                            ->regex(SftpTarget::HOST_PATTERN),
                         TextInput::make('port')
                             ->label(__('Port'))
                             ->numeric()
@@ -92,7 +93,8 @@ class BackupStorage extends Page implements HasSchemas
                             ->placeholder('23'),
                         TextInput::make('username')
                             ->label(__('Username'))
-                            ->placeholder('u123456-sub1'),
+                            ->placeholder('u123456-sub1')
+                            ->regex(SftpTarget::USERNAME_PATTERN),
                         TextInput::make('password')
                             ->label(__('Password'))
                             ->password()

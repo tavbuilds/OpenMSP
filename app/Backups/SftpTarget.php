@@ -13,6 +13,12 @@ use App\Models\BackupSite;
  */
 final class SftpTarget
 {
+    /** Host names, IPv4 and IPv6 addresses; never a leading dash. */
+    public const HOST_PATTERN = '/^(?!-)[A-Za-z0-9.:\[\]_-]{1,253}$/';
+
+    /** Hosting and Storage Box logins; never a leading dash. */
+    public const USERNAME_PATTERN = '/^(?!-)[A-Za-z0-9._@+-]{1,128}$/';
+
     public function __construct(
         public readonly string $host,
         public readonly int $port,
@@ -20,7 +26,18 @@ final class SftpTarget
         public readonly ?string $password = null,
         public readonly ?string $privateKey = null,
         public ?string $hostKey = null,
-    ) {}
+    ) {
+        // These end up as arguments to ssh, ssh-keyscan and rclone.
+        if (preg_match(self::HOST_PATTERN, $host) !== 1) {
+            throw new BackupException(__('The host name :host is not valid.', ['host' => $host]));
+        }
+        if (preg_match(self::USERNAME_PATTERN, $username) !== 1) {
+            throw new BackupException(__('The username :user is not valid.', ['user' => $username]));
+        }
+        if ($port < 1 || $port > 65535) {
+            throw new BackupException(__('The port must be between 1 and 65535.'));
+        }
+    }
 
     public static function forSite(BackupSite $site): self
     {
@@ -129,7 +146,9 @@ final class SftpTarget
             ];
         }
 
-        return [[...$command, 'ssh', ...$options, $this->username.'@'.$this->host], $env];
+        // Login and host never sit where ssh could read them as an option:
+        // the user goes through -l and "--" ends option parsing.
+        return [[...$command, 'ssh', ...$options, '-l', $this->username, '--', $this->host], $env];
     }
 
     /**
@@ -138,7 +157,7 @@ final class SftpTarget
      */
     public function scanHostKey(Shell $shell): string
     {
-        $result = $shell->run(['ssh-keyscan', '-T', '10', '-p', (string) $this->port, $this->host], timeout: 30);
+        $result = $shell->run(['ssh-keyscan', '-T', '10', '-p', (string) $this->port, '--', $this->host], timeout: 30);
         $lines = array_values(array_filter(
             array_map('trim', explode("\n", $result->output())),
             fn (string $line) => $line !== '' && ! str_starts_with($line, '#'),
