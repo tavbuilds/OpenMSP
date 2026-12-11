@@ -10,7 +10,7 @@ class BackupFinding extends Model
 {
     protected $fillable = [
         'backup_site_id', 'backup_run_id', 'severity', 'type', 'path', 'message',
-        'details', 'fingerprint', 'acknowledged_at', 'acknowledged_by',
+        'details', 'fingerprint', 'acknowledged_at', 'acknowledged_by', 'acknowledged_globally',
     ];
 
     protected function casts(): array
@@ -19,6 +19,7 @@ class BackupFinding extends Model
             'severity' => FindingSeverity::class,
             'details' => 'array',
             'acknowledged_at' => 'datetime',
+            'acknowledged_globally' => 'boolean',
         ];
     }
 
@@ -49,7 +50,7 @@ class BackupFinding extends Model
             'malware_pattern' => __('Suspicious code'),
             'suspicious_file' => __('Suspicious file name'),
             'htaccess' => __('Suspicious .htaccess rule'),
-            'vulnerable' => __('Known vulnerability'),
+            'vulnerable' => __('Known vulnerabilities'),
             'changed_code' => __('Code changed since last backup'),
             'new_code' => __('New code since last backup'),
             'scan_error' => __('Scan could not finish'),

@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\BackupSites\Pages;
 
 use App\Enums\SftpAuth;
+use App\Enums\SiteProtocol;
 use App\Filament\Resources\BackupSites\BackupSiteResource;
 use App\Models\BackupSite;
 use Filament\Resources\Pages\EditRecord;
@@ -32,6 +33,7 @@ class EditBackupSite extends EditRecord
         /** @var BackupSite $site */
         $site = $this->getRecord();
         $target = [
+            'protocol' => $data['protocol'] ?? null,
             'sftp_host' => $data['sftp_host'] ?? null,
             'sftp_port' => $data['sftp_port'] ?? 22,
             'sftp_username' => $data['sftp_username'] ?? null,
@@ -39,6 +41,12 @@ class EditBackupSite extends EditRecord
         ];
         $auth = $data['sftp_auth'] ?? null;
         $auth = $auth instanceof SftpAuth ? $auth : SftpAuth::tryFrom((string) $auth);
+        $protocol = $data['protocol'] ?? null;
+        $protocol = $protocol instanceof SiteProtocol ? $protocol : SiteProtocol::tryFrom((string) $protocol);
+        if ($protocol !== null && $protocol->isFtp()) {
+            $auth = SftpAuth::Password; // FTP only knows passwords
+            $data['sftp_auth'] = SftpAuth::Password;
+        }
 
         // Whatever the login method: a stored password must not survive a
         // change of target, or switching to a key, changing the host and

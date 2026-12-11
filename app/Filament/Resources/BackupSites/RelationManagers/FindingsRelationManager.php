@@ -81,7 +81,13 @@ class FindingsRelationManager extends RelationManager
                         true: fn (Builder $q) => $q->whereNull('acknowledged_at'),
                         false: fn (Builder $q) => $q->whereNotNull('acknowledged_at'),
                     ),
-                SelectFilter::make('severity')->label(__('Severity'))->options(FindingSeverity::class)->multiple(),
+                // Information (issues in every WordPress version, nothing to do)
+                // stays out of sight unless asked for.
+                SelectFilter::make('severity')
+                    ->label(__('Severity'))
+                    ->options(FindingSeverity::class)
+                    ->multiple()
+                    ->default(['critical', 'high', 'medium', 'low']),
             ])
             ->recordActions([
                 Action::make('details')
@@ -98,15 +104,33 @@ class FindingsRelationManager extends RelationManager
                     ->icon('heroicon-o-check')
                     ->visible(fn (BackupFinding $record) => $record->acknowledged_at === null && $this->canChange())
                     ->action(fn (BackupFinding $record) => $this->acknowledge(collect([$record]))),
+                Action::make('acknowledgeEverywhere')
+                    ->label(__('OK for all sites'))
+                    ->icon('heroicon-o-check-badge')
+                    ->color('gray')
+                    ->requiresConfirmation()
+                    ->modalDescription(__('This finding is marked as OK on every site, now and in later scans, as long as the file or version is exactly the same.'))
+                    ->visible(fn (BackupFinding $record) => ! $record->acknowledged_globally && $this->canAdminister())
+                    ->action(fn (BackupFinding $record) => $this->acknowledgeEverywhere($record)),
                 Action::make('reopen')
                     ->label(__('Reopen'))
                     ->icon('heroicon-o-arrow-path')
                     ->color('gray')
                     ->visible(fn (BackupFinding $record) => $record->acknowledged_at !== null && $this->canChange())
-                    ->action(fn (BackupFinding $record) => BackupFinding::query()
-                        ->where('backup_site_id', $record->backup_site_id)
-                        ->where('fingerprint', $record->fingerprint)
-                        ->update(['acknowledged_at' => null, 'acknowledged_by' => null])),
+                    ->action(function (BackupFinding $record): void {
+                        // A global OK ends everywhere; other sites keep their
+                        // own acknowledgement until someone reopens it there.
+                        if ($record->acknowledged_globally) {
+                            BackupFinding::query()
+                                ->where('fingerprint', $record->fingerprint)
+                                ->update(['acknowledged_globally' => false]);
+                        }
+
+                        BackupFinding::query()
+                            ->where('backup_site_id', $record->backup_site_id)
+                            ->where('fingerprint', $record->fingerprint)
+                            ->update(['acknowledged_at' => null, 'acknowledged_by' => null, 'acknowledged_globally' => false]);
+                    }),
             ])
             ->toolbarActions([
                 BulkAction::make('acknowledge')
@@ -123,6 +147,27 @@ class FindingsRelationManager extends RelationManager
         $user = auth()->user();
 
         return $user instanceof User && $user->canManageContracts();
+    }
+
+    private function canAdminister(): bool
+    {
+        $user = auth()->user();
+
+        return $user instanceof User && $user->canAdminister();
+    }
+
+    private function acknowledgeEverywhere(BackupFinding $record): void
+    {
+        abort_unless($this->canAdminister(), 403);
+
+        BackupFinding::query()
+            ->where('fingerprint', $record->fingerprint)
+            ->whereNull('acknowledged_at')
+            ->update(['acknowledged_at' => now(), 'acknowledged_by' => auth()->id()]);
+
+        BackupFinding::query()
+            ->where('fingerprint', $record->fingerprint)
+            ->update(['acknowledged_globally' => true]);
     }
 
     /** @param Collection<int, BackupFinding> $records */
@@ -146,6 +191,23 @@ class FindingsRelationManager extends RelationManager
         }
 
         $details = $record->details ?? [];
+        if (isset($details['vulnerabilities']) && is_array($details['vulnerabilities'])) {
+            if (! empty($details['update_to'])) {
+                $html .= '<p style="margin-top: .5rem; font-weight: 600;">'.e(__('Update to :version or later', ['version' => $details['update_to']])).'</p>';
+            }
+            $html .= '<ul style="margin-top: .75rem; display: grid; gap: .5rem;">';
+            foreach ($details['vulnerabilities'] as $vuln) {
+                $severity = FindingSeverity::tryFrom((string) ($vuln['severity'] ?? ''));
+                $html .= '<li><span style="font-weight: 600;">['.e($severity?->getLabel() ?? '?').']</span> '
+                    .'<a href="'.e((string) ($vuln['url'] ?? '#')).'" target="_blank" rel="noopener" style="text-decoration: underline;">'.e((string) ($vuln['title'] ?? '')).'</a>'
+                    .(! empty($vuln['cve']) ? ' <span style="opacity: .7;">'.e((string) $vuln['cve']).'</span>' : '')
+                    .' — '.e(! empty($vuln['fixed_in'])
+                        ? __('fixed in :version', ['version' => $vuln['fixed_in']])
+                        : __('no fix yet'))
+                    .'</li>';
+            }
+            $html .= '</ul>';
+        }
         if (isset($details['url'])) {
             $html .= '<p style="margin-top: .5rem;"><a href="'.e((string) $details['url']).'" target="_blank" rel="noopener" style="text-decoration: underline;">'.e(__('Read more at Wordfence')).'</a></p>';
         }
@@ -159,7 +221,7 @@ class FindingsRelationManager extends RelationManager
             $html .= '<p style="margin-top: .5rem; opacity: .7;">'.e(__('Acknowledged by :name on :date', [
                 'name' => $record->acknowledger?->name ?? '?',
                 'date' => $record->acknowledged_at->format('Y-m-d H:i'),
-            ])).'</p>';
+            ])).($record->acknowledged_globally ? ' · '.e(__('OK for all sites')) : '').'</p>';
         }
 
         return $html;

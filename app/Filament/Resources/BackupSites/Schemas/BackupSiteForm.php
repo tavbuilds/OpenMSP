@@ -10,6 +10,7 @@ use App\Backups\Shell;
 use App\Backups\SiteConnection;
 use App\Enums\BackupDatabaseMethod;
 use App\Enums\SftpAuth;
+use App\Enums\SiteProtocol;
 use App\Models\BackupSite;
 use App\Support\Breakpoints;
 use Filament\Actions\Action;
@@ -72,10 +73,33 @@ class BackupSiteForm
                         ->maxValue(3650)
                         ->helperText(__('At least 183 days (6 months). Older backups are removed automatically.')),
                 ]),
-            Section::make(__('SFTP'))
+            Section::make(__('Hosting login'))
                 ->description(__('The hosting login. OpenMSP only downloads over SFTP; it writes to the site for the temporary script and for a restore.'))
                 ->columns(Breakpoints::TWO)
                 ->schema([
+                    Select::make('protocol')
+                        ->label(__('Protocol'))
+                        ->options(SiteProtocol::class)
+                        ->default(SiteProtocol::Sftp->value)
+                        ->required()
+                        ->live()
+                        ->afterStateUpdated(function ($state, Set $set): void {
+                            $protocol = $state instanceof SiteProtocol ? $state : SiteProtocol::tryFrom((string) $state);
+                            if ($protocol) {
+                                $set('sftp_port', $protocol->defaultPort());
+                                $set('sftp_host_key', null);
+                                if ($protocol->isFtp()) {
+                                    $set('sftp_auth', SftpAuth::Password->value);
+                                    $set('db_method', BackupDatabaseMethod::Agent->value);
+                                }
+                            }
+                        })
+                        ->helperText(fn (Get $get) => match (self::protocol($get)) {
+                            SiteProtocol::Ftp => __('Plain FTP sends the password and all files unencrypted. Use it only when the host offers nothing else.'),
+                            SiteProtocol::Ftps => __('For hosts without SFTP. Password and files are encrypted.'),
+                            default => null,
+                        })
+                        ->columnSpanFull(),
                     TextInput::make('sftp_host')
                         ->label(__('Host'))
                         ->required()
@@ -98,6 +122,7 @@ class BackupSiteForm
                         ->required(),
                     Select::make('sftp_auth')
                         ->label(__('Log in with'))
+                        ->visible(fn (Get $get) => self::protocol($get) === SiteProtocol::Sftp)
                         ->options(SftpAuth::class)
                         ->default(SftpAuth::Password->value)
                         ->required()
@@ -106,20 +131,20 @@ class BackupSiteForm
                         ->label(__('Password'))
                         ->password()
                         ->revealable()
-                        ->visible(fn (Get $get) => self::auth($get) === SftpAuth::Password)
-                        ->required(fn (string $operation, Get $get) => $operation === 'create' && self::auth($get) === SftpAuth::Password)
+                        ->visible(fn (Get $get) => self::usesPassword($get))
+                        ->required(fn (string $operation, Get $get) => $operation === 'create' && self::usesPassword($get))
                         ->dehydrated(fn ($state) => filled($state))
                         ->helperText(fn (string $operation) => $operation === 'edit' ? __('Leave empty to keep the current password. After changing the host, port or username, enter it again.') : null),
                     // A key OpenMSP generated: the private half stays out of
                     // sight, the public half is what goes into the panel.
                     Hidden::make('sftp_private_key')
-                        ->visible(fn (Get $get) => self::auth($get) === SftpAuth::Key && filled($get('sftp_public_key')))
+                        ->visible(fn (Get $get) => self::usesKey($get) && filled($get('sftp_public_key')))
                         ->dehydrated(fn ($state) => filled($state)),
                     Textarea::make('sftp_public_key')
                         ->label(__('Public key'))
                         ->rows(3)
                         ->readOnly()
-                        ->visible(fn (Get $get) => self::auth($get) === SftpAuth::Key && filled($get('sftp_public_key')))
+                        ->visible(fn (Get $get) => self::usesKey($get) && filled($get('sftp_public_key')))
                         ->helperText(__('Paste this in the control panel. DirectAdmin: Account Manager → SSH Keys → Paste key. The account needs SSH access for the SSH method; SFTP works with the key either way.'))
                         ->extraInputAttributes(['style' => 'font-family: monospace; font-size: .8rem'])
                         ->columnSpanFull(),
@@ -127,8 +152,8 @@ class BackupSiteForm
                     Textarea::make('sftp_private_key')
                         ->label(__('Private key'))
                         ->rows(4)
-                        ->visible(fn (Get $get) => self::auth($get) === SftpAuth::Key && ! filled($get('sftp_public_key')))
-                        ->required(fn (string $operation, Get $get) => $operation === 'create' && self::auth($get) === SftpAuth::Key && ! filled($get('sftp_public_key')))
+                        ->visible(fn (Get $get) => self::usesKey($get) && ! filled($get('sftp_public_key')))
+                        ->required(fn (string $operation, Get $get) => $operation === 'create' && self::usesKey($get) && ! filled($get('sftp_public_key')))
                         ->dehydrated(fn ($state) => filled($state))
                         ->helperText(fn (string $operation) => $operation === 'edit'
                             ? __('Leave empty to keep the current key. Keys with a passphrase are not supported.')
@@ -178,14 +203,20 @@ class BackupSiteForm
                             }),
                     ])
                         ->key('sftpKeyActions')
-                        ->visible(fn (Get $get) => self::auth($get) === SftpAuth::Key)
+                        ->visible(fn (Get $get) => self::usesKey($get))
                         ->columnSpanFull(),
                     TextInput::make('wp_path')
                         ->label(__('WordPress folder'))
                         ->default('public_html')
                         ->placeholder('public_html')
                         ->helperText(__('Relative to the SFTP login folder; empty when you land in it. Use the button to find it.')),
+                    Toggle::make('ftp_verify_tls')
+                        ->label(__('Check the TLS certificate'))
+                        ->default(true)
+                        ->visible(fn (Get $get) => self::protocol($get) === SiteProtocol::Ftps)
+                        ->helperText(__('Turn off only when the host’s certificate is made out to another name, as on many shared servers. Better: connect with the server name from the certificate.')),
                     Placeholder::make('host_key_status')
+                        ->visible(fn (Get $get) => self::protocol($get) === SiteProtocol::Sftp)
                         ->label(__('Host key'))
                         ->content(fn (Get $get) => filled($get('sftp_host_key'))
                             ? __('Pinned. A changed server key stops the backup.')
@@ -207,6 +238,12 @@ class BackupSiteForm
                         ->options(BackupDatabaseMethod::class)
                         ->default(BackupDatabaseMethod::Agent->value)
                         ->required()
+                        ->rule(fn (Get $get) => function (string $attribute, $value, \Closure $fail) use ($get): void {
+                            $method = $value instanceof BackupDatabaseMethod ? $value : BackupDatabaseMethod::tryFrom((string) $value);
+                            if ($method === BackupDatabaseMethod::Ssh && self::protocol($get)->isFtp()) {
+                                $fail(__('The SSH method needs an SFTP login. With FTP, use the temporary PHP script for the database.'));
+                            }
+                        })
                         ->helperText(__('The script needs the site to run PHP over HTTPS; SSH needs shell access on the hosting account, with the same login as SFTP.')),
                     Toggle::make('db_prefix_only')
                         ->label(__('Only tables with this site’s prefix'))
@@ -258,6 +295,23 @@ class BackupSiteForm
         ]);
     }
 
+    private static function protocol(Get $get): SiteProtocol
+    {
+        $value = $get('protocol');
+
+        return $value instanceof SiteProtocol ? $value : (SiteProtocol::tryFrom((string) $value) ?? SiteProtocol::Sftp);
+    }
+
+    private static function usesKey(Get $get): bool
+    {
+        return self::protocol($get) === SiteProtocol::Sftp && self::auth($get) === SftpAuth::Key;
+    }
+
+    private static function usesPassword(Get $get): bool
+    {
+        return ! self::usesKey($get);
+    }
+
     private static function auth(Get $get): SftpAuth
     {
         $value = $get('sftp_auth');
@@ -275,6 +329,7 @@ class BackupSiteForm
         $record = method_exists($livewire, 'getRecord') ? $livewire->getRecord() : null;
         $record = $record instanceof BackupSite ? $record : null;
         $target = [
+            'protocol' => self::protocol($get),
             'sftp_host' => $get('sftp_host'),
             'sftp_port' => $get('sftp_port') ?: 22,
             'sftp_username' => $get('sftp_username'),
@@ -287,6 +342,8 @@ class BackupSiteForm
         $site->forceFill([
             'name' => (string) $get('name'),
             'url' => (string) $get('url'),
+            'protocol' => self::protocol($get),
+            'ftp_verify_tls' => (bool) ($get('ftp_verify_tls') ?? true),
             'sftp_host' => (string) $get('sftp_host'),
             'sftp_port' => (int) ($get('sftp_port') ?: 22),
             'sftp_username' => (string) $get('sftp_username'),

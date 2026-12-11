@@ -28,11 +28,14 @@ SFTP server), and every backup is scanned for changed and suspicious files.
 6. **Scan.** See below. New critical or high findings, and failed runs, are
    mailed to admins and managers.
 
+During the file download the log shows rclone's progress every minute.
+
 Everything runs on the `backups` queue with its own worker (`backup-worker`
 in both compose files), one site at a time. `backups:dispatch` runs every
 minute and queues each site at its own time (default 03:00, in
 `APP_TIMEZONE`). A server that was down at that time catches up when it is
-back.
+back. A site added during the day gets its first backup within a minute,
+unless a backup already succeeded that day.
 
 ## Setup
 
@@ -65,6 +68,18 @@ the OpenMSP server itself is compromised.
 WordPress folder. **Test connection and find WordPress** pins the server's
 host key, finds the folder, reads `wp-config.php` and checks that the
 database can be reached.
+
+### SFTP, FTPS or FTP
+
+Choose the **Protocol** per site. SFTP is the default and the only one
+that supports key login and the SSH database method. **FTPS** (explicit
+TLS on port 21, implicit TLS on port 990) is for hosts without SFTP. Shared
+servers often present a certificate for their own name; connect with that
+name, or as a last resort turn off **Check the TLS certificate**. Plain
+**FTP** sends the password and files unencrypted; use it only when nothing
+else is offered. With FTP or FTPS the database always comes through the
+temporary PHP script. rclone keeps to four connections, because FTP
+servers limit connections per account.
 
 ### Logging in with a key (DirectAdmin and other panels)
 
@@ -103,10 +118,29 @@ caches, the archives of other backup plugins and logs.
 | `.htaccess` / `.user.ini` that prepend PHP or run uploads as PHP | built-in rules; Wordfence, AIOS, MalCare and similar firewalls are allowed |
 | Known vulnerabilities in core, plugins and themes | Wordfence Intelligence feed (API v3, free key) |
 
-Files that match WordPress.org exactly are not pattern-scanned. Premium
-plugins have no public checksums; for them the change against the previous
-backup and the pattern rules apply. **Mark as OK** on a finding keeps it
-quiet in later scans as long as the file's content does not change.
+Files that match WordPress.org exactly are not pattern-scanned, and the
+patterns ignore PHP comments. Premium plugins have no public checksums; for
+them the change against the previous backup and the pattern rules apply.
+Empty or comment-only `index.php` files in uploads (Astra, Elementor, MainWP,
+WP-Optimize) are not reported.
+
+A WordPress installed in a subfolder of the site (an old copy, a staging
+site) is found and checked the same way: core checksums, plugins and
+vulnerabilities.
+
+Known vulnerabilities are grouped: one finding per plugin, theme or
+WordPress install, with the version that fixes them all and every issue in
+the details. The severity is the CVSS score when Wordfence gives one,
+otherwise it follows from the title: what an attacker gets (code execution,
+the database, an admin account, a script in a page) and who can do it
+(anyone, any account, a writer, an editor or administrator). Issues that
+affect every version and have no fix are listed as information and hidden
+by default. The **Updates** column on the backup list counts the
+components that need an update.
+
+**Mark as OK** keeps a finding quiet in later scans as long as the file's
+content or the version does not change. **OK for all sites** (admins and
+managers) does the same on every site.
 
 Vulnerability data provided by Wordfence Intelligence.
 

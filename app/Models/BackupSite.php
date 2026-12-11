@@ -6,6 +6,7 @@ use App\Backups\BackupSettings;
 use App\Enums\BackupDatabaseMethod;
 use App\Enums\BackupStatus;
 use App\Enums\SftpAuth;
+use App\Enums\SiteProtocol;
 use App\Models\Concerns\Auditable;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -48,11 +49,12 @@ class BackupSite extends Model
         '**/error_log',
         '.well-known/acme-challenge/**',
         'openmsp-*.php',
+        'wp-content/uploads/mainwp/backup*/**',
     ];
 
     protected $fillable = [
         'company_id', 'name', 'slug', 'url', 'enabled', 'run_at',
-        'sftp_host', 'sftp_port', 'sftp_username', 'sftp_auth', 'sftp_password',
+        'protocol', 'sftp_host', 'sftp_port', 'sftp_username', 'sftp_auth', 'sftp_password', 'ftp_verify_tls',
         'sftp_private_key', 'sftp_public_key', 'sftp_host_key', 'wp_path', 'quarantine_path',
         'db_method', 'db_prefix_only', 'db_host', 'db_name', 'db_username', 'db_password',
         'detected', 'exclude_rules', 'retention_days', 'notes',
@@ -64,6 +66,8 @@ class BackupSite extends Model
 
     protected $attributes = [
         'enabled' => true,
+        'protocol' => 'sftp',
+        'ftp_verify_tls' => true,
         'sftp_port' => 22,
         'sftp_auth' => 'password',
         'wp_path' => 'public_html',
@@ -77,6 +81,8 @@ class BackupSite extends Model
         return [
             'enabled' => 'boolean',
             'sftp_port' => 'integer',
+            'protocol' => SiteProtocol::class,
+            'ftp_verify_tls' => 'boolean',
             'sftp_auth' => SftpAuth::class,
             'sftp_password' => 'encrypted',
             'sftp_private_key' => 'encrypted',
@@ -135,7 +141,13 @@ class BackupSite extends Model
      */
     public function passwordStillFor(array $target): bool
     {
-        return trim((string) ($target['sftp_host'] ?? '')) === (string) $this->sftp_host
+        $protocol = $target['protocol'] ?? $this->protocol;
+        $protocol = $protocol instanceof SiteProtocol ? $protocol : SiteProtocol::tryFrom((string) $protocol);
+
+        // Also the protocol: from FTPS to plain FTP the same password would
+        // cross the internet readable.
+        return $protocol === $this->protocol
+            && trim((string) ($target['sftp_host'] ?? '')) === (string) $this->sftp_host
             && (int) ($target['sftp_port'] ?? 22) === (int) $this->sftp_port
             && trim((string) ($target['sftp_username'] ?? '')) === (string) $this->sftp_username;
     }
@@ -185,7 +197,25 @@ class BackupSite extends Model
             ->latest('id')
             ->first();
 
-        return $run ? $run->findings()->whereNull('acknowledged_at')->count() : 0;
+        return $run ? $run->findings()->whereNull('acknowledged_at')->where('severity', '!=', 'info')->count() : 0;
+    }
+
+    /**
+     * Plugins, themes or WordPress versions in the latest backup that have
+     * known vulnerabilities with a fix: what needs updating.
+     */
+    public function updatesNeededCount(): int
+    {
+        $run = $this->runs()
+            ->whereIn('status', [BackupStatus::Success->value, BackupStatus::Warning->value])
+            ->latest('id')
+            ->first();
+
+        return $run ? $run->findings()
+            ->where('type', 'vulnerable')
+            ->where('severity', '!=', 'info')
+            ->whereNull('acknowledged_at')
+            ->count() : 0;
     }
 
     /** @return list<string> */
@@ -271,9 +301,15 @@ class BackupSite extends Model
             return false;
         }
 
+        // Done for today: the scheduled run has been tried, or any backup
+        // since this morning's moment succeeded. A site added in the
+        // afternoon still gets its first backup within a minute, but not a
+        // second one right after a manual backup.
         return ! $this->runs()
-            ->where('trigger', 'scheduled')
             ->where('created_at', '>=', $moment)
+            ->where(fn ($q) => $q
+                ->where('trigger', 'scheduled')
+                ->orWhereIn('status', [BackupStatus::Success->value, BackupStatus::Warning->value]))
             ->exists();
     }
 

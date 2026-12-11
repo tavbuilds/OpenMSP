@@ -57,21 +57,32 @@ class Scanner
             'wordfence' => $this->wordfence->configured() ? (is_file($this->wordfence->indexFile()) ? 'ok' : 'no_data') : 'off',
         ];
 
-        try {
-            $summary['core_verified'] = $this->verifyCore($root, $current, $rules, $inventory);
-        } catch (Throwable $e) {
-            $this->add('info', 'scan_error', null, __('WordPress core could not be checked: :error', ['error' => $e->getMessage()]));
+        // The site itself first, then any other WordPress installed in a
+        // subfolder (an old copy, a staging site): those are checked the
+        // same way, and are often the ones nobody keeps up to date.
+        $installs = ['' => $inventory];
+        foreach (self::nestedInstalls($current) as $prefix) {
+            $installs[$prefix] = Inventory::read($root.'/'.rtrim($prefix, '/'));
         }
+        $summary['nested'] = array_values(array_filter(array_keys($installs)));
 
-        foreach ($inventory['plugins'] ?? [] as $slug => $plugin) {
+        foreach ($installs as $prefix => $install) {
             try {
-                if ($this->verifyPlugin($root, $current, (string) $slug, $plugin['version'] ?? null)) {
-                    $summary['plugins_verified'][] = $slug;
-                } else {
-                    $summary['plugins_unverified'][] = $slug;
+                $verified = $this->verifyCore($root, $current, $rules, $install, $prefix);
+                if ($prefix === '') {
+                    $summary['core_verified'] = $verified;
                 }
-            } catch (Throwable) {
-                $summary['plugins_unverified'][] = $slug;
+            } catch (Throwable $e) {
+                $this->add('info', 'scan_error', $prefix ?: null, __('WordPress core could not be checked: :error', ['error' => $e->getMessage()]));
+            }
+
+            foreach ($install['plugins'] ?? [] as $slug => $plugin) {
+                try {
+                    $ok = $this->verifyPlugin($root, $current, (string) $slug, $plugin['version'] ?? null, $prefix);
+                } catch (Throwable) {
+                    $ok = false;
+                }
+                $summary[$ok ? 'plugins_verified' : 'plugins_unverified'][] = $prefix.$slug;
             }
         }
 
@@ -81,7 +92,9 @@ class Scanner
             $summary['changes'] = $this->reportChanges($current, $previous);
         }
 
-        $this->reportVulnerabilities($inventory);
+        foreach ($installs as $prefix => $install) {
+            $this->reportVulnerabilities($install, $prefix);
+        }
 
         foreach ($this->overflow as $type => $count) {
             $this->findings[] = [
@@ -103,26 +116,50 @@ class Scanner
         return ['findings' => $this->findings, 'summary' => $summary];
     }
 
+    /**
+     * Folders (ending in "/") that hold another WordPress next to the site.
+     *
+     * @return list<string>
+     */
+    public static function nestedInstalls(Manifest $current): array
+    {
+        $found = [];
+        foreach (array_keys($current->files) as $path) {
+            if (str_ends_with($path, '/wp-includes/version.php')) {
+                $prefix = substr($path, 0, -strlen('wp-includes/version.php'));
+                if ($current->has($prefix.'wp-settings.php')) {
+                    $found[] = $prefix;
+                }
+            }
+        }
+        sort($found);
+
+        return $found;
+    }
+
     /** @param array<string, mixed> $inventory */
-    private function verifyCore(string $root, Manifest $current, ExcludeRules $rules, array $inventory): bool
+    private function verifyCore(string $root, Manifest $current, ExcludeRules $rules, array $inventory, string $prefix = ''): bool
     {
         $version = $inventory['core']['version'] ?? null;
         if (! $version) {
-            $this->add('medium', 'scan_error', null, __('No WordPress version found (wp-includes/version.php).'));
+            if ($prefix === '') {
+                $this->add('medium', 'scan_error', null, __('No WordPress version found (wp-includes/version.php).'));
+            }
 
             return false;
         }
 
         $sums = $this->checksums->core($version, $inventory['core']['locale'] ?? null);
         if ($sums === null) {
-            $this->add('info', 'scan_error', null, __('WordPress.org has no checksums for WordPress :version.', ['version' => $version]));
+            $this->add('info', 'scan_error', $prefix ?: null, __('WordPress.org has no checksums for WordPress :version.', ['version' => $version]));
 
             return false;
         }
 
         $missing = [];
-        foreach ($sums as $path => $md5) {
-            if (str_starts_with($path, 'wp-content/') || $rules->excludes($path)) {
+        foreach ($sums as $relative => $md5) {
+            $path = $prefix.$relative;
+            if (str_starts_with($relative, 'wp-content/') || $rules->excludes($path)) {
                 continue;
             }
 
@@ -141,21 +178,26 @@ class Scanner
         }
 
         if ($missing !== []) {
-            $this->add('low', 'core_missing', null, __(':count WordPress core file(s) are missing.', ['count' => count($missing)]), [
+            $this->add('low', 'core_missing', $prefix ?: null, __(':count WordPress core file(s) are missing.', ['count' => count($missing)]), [
                 'files' => array_slice($missing, 0, 50),
             ], md5(implode('|', $missing)));
         }
 
         foreach (array_keys($current->files) as $path) {
-            if ((str_starts_with($path, 'wp-admin/') || str_starts_with($path, 'wp-includes/'))
-                && ! isset($sums[$path])
+            if ($prefix !== '' && ! str_starts_with($path, $prefix)) {
+                continue;
+            }
+            $relative = substr($path, strlen($prefix));
+
+            if ((str_starts_with($relative, 'wp-admin/') || str_starts_with($relative, 'wp-includes/'))
+                && ! isset($sums[$relative])
                 && Manifest::isCode($path)) {
                 $this->add('medium', 'core_unknown', $path, __('This file is not part of WordPress :version.', ['version' => $version]), [], $current->md5($path));
             }
 
             // Loose PHP files next to WordPress itself.
-            if (! str_contains($path, '/') && ! isset($sums[$path]) && $this->isPhp($path)
-                && ! in_array($path, ['wp-config.php', 'wp-config-backup.php'], true)) {
+            if (! str_contains($relative, '/') && ! isset($sums[$relative]) && $this->isPhp($relative)
+                && ! in_array($relative, ['wp-config.php', 'wp-config-backup.php'], true)) {
                 $this->add('medium', 'core_unknown', $path, __('PHP file in the WordPress folder that is not part of WordPress.'), [], $current->md5($path));
             }
         }
@@ -163,9 +205,9 @@ class Scanner
         return true;
     }
 
-    private function verifyPlugin(string $root, Manifest $current, string $slug, ?string $version): bool
+    private function verifyPlugin(string $root, Manifest $current, string $slug, ?string $version, string $base = ''): bool
     {
-        if ($version === null || ! is_dir($root.'/wp-content/plugins/'.$slug)) {
+        if ($version === null || ! is_dir($root.'/'.$base.'wp-content/plugins/'.$slug)) {
             return false;
         }
 
@@ -174,7 +216,7 @@ class Scanner
             return false;
         }
 
-        $prefix = 'wp-content/plugins/'.$slug.'/';
+        $prefix = $base.'wp-content/plugins/'.$slug.'/';
         foreach ($current->files as $path => [$size, $mtime, $md5]) {
             if (! str_starts_with($path, $prefix)) {
                 continue;
@@ -216,7 +258,7 @@ class Scanner
                 $this->add('high', 'suspicious_file', $path, __($reason), [], $md5);
             }
 
-            if (str_starts_with($path, 'wp-content/uploads/') && $this->isPhp($path)) {
+            if (self::inUploads($path) && $this->isPhp($path)) {
                 // Themes and plugins drop empty or comment-only index.php
                 // files into their upload folders so the folder cannot be
                 // listed. Without code they cannot do anything.
@@ -251,6 +293,12 @@ class Scanner
             }
             $scanned++;
 
+            // Comments never run; an example in a docblock is not malware.
+            // Line numbers stay right because comments keep their newlines.
+            if ($this->isPhp($path)) {
+                $contents = self::withoutComments($contents);
+            }
+
             foreach ($applicable as $rule) {
                 if (preg_match($rule['regex'], $contents, $m, PREG_OFFSET_CAPTURE) === 1) {
                     $line = substr_count($contents, "\n", 0, (int) $m[0][1]) + 1;
@@ -273,7 +321,7 @@ class Scanner
 
         foreach (['added' => 'new_code', 'changed' => 'changed_code'] as $kind => $type) {
             foreach ($diff[$kind] as $path) {
-                if (isset($this->clean[$path]) || ! $this->isPhp($path) || str_starts_with($path, 'wp-content/uploads/')) {
+                if (isset($this->clean[$path]) || ! $this->isPhp($path) || self::inUploads($path)) {
                     continue;
                 }
                 $this->add('low', $type, $path, $kind === 'added'
@@ -289,8 +337,15 @@ class Scanner
         ];
     }
 
-    /** @param array<string, mixed> $inventory */
-    private function reportVulnerabilities(array $inventory): void
+    /**
+     * One finding per plugin, theme or WordPress version: "8 known
+     * vulnerabilities, update to 2.26.16.0", with every hole in the
+     * details. Holes that affect every version and have no fix are kept
+     * apart as information: there is nothing to do about them.
+     *
+     * @param  array<string, mixed>  $inventory
+     */
+    private function reportVulnerabilities(array $inventory, string $prefix = ''): void
     {
         if (! $this->wordfence->configured()) {
             return;
@@ -298,39 +353,160 @@ class Scanner
 
         $items = [];
         if ($version = $inventory['core']['version'] ?? null) {
-            $items[] = ['core', 'wordpress', $version, 'WordPress', null];
+            $items[] = ['core', 'wordpress', $version, 'WordPress', $prefix ?: null];
         }
         foreach ($inventory['plugins'] ?? [] as $slug => $p) {
-            $items[] = ['plugin', (string) $slug, $p['version'] ?? null, $p['name'] ?? $slug, 'wp-content/plugins/'.$slug];
+            $items[] = ['plugin', (string) $slug, $p['version'] ?? null, $p['name'] ?? $slug, $prefix.'wp-content/plugins/'.$slug];
         }
         foreach ($inventory['themes'] ?? [] as $slug => $t) {
-            $items[] = ['theme', (string) $slug, $t['version'] ?? null, $t['name'] ?? $slug, 'wp-content/themes/'.$slug];
+            $items[] = ['theme', (string) $slug, $t['version'] ?? null, $t['name'] ?? $slug, $prefix.'wp-content/themes/'.$slug];
         }
 
         foreach ($items as [$type, $slug, $version, $name, $path]) {
-            foreach ($this->wordfence->lookup($type, $slug, $version) as $vuln) {
-                $severity = match (strtolower((string) ($vuln['rating'] ?? ''))) {
-                    'critical' => 'critical',
-                    'high' => 'high',
-                    'medium' => 'medium',
-                    'low', 'none' => 'low',
-                    default => 'medium',
-                };
-                $fixed = $vuln['patched'] !== [] ? implode(', ', $vuln['patched']) : null;
+            $fixable = [];
+            $unfixable = [];
 
-                $this->add($severity, 'vulnerable', $path, trim(($name.' '.$version).': '.($vuln['title'] ?: ($vuln['cve'] ?? $vuln['id']))
-                    .($fixed ? ' — '.__('fixed in :version', ['version' => $fixed]) : ' — '.__('no fix yet'))), [
-                        'component' => $type,
-                        'slug' => $slug,
-                        'version' => $version,
-                        'cve' => $vuln['cve'],
-                        'cvss' => $vuln['score'],
-                        'patched' => $vuln['patched'],
-                        'url' => WordfenceFeed::link((string) $vuln['id']),
-                        'source' => 'Wordfence Intelligence',
-                    ], $vuln['id'].'|'.$version);
+            foreach ($this->wordfence->lookup($type, $slug, $version) as $vuln) {
+                $entry = [
+                    'id' => (string) $vuln['id'],
+                    'title' => (string) ($vuln['title'] ?: ($vuln['cve'] ?? $vuln['id'])),
+                    'severity' => VulnerabilitySeverity::of($vuln),
+                    'cve' => $vuln['cve'] ?? null,
+                    'cvss' => $vuln['score'] ?? null,
+                    'fixed_in' => self::firstFixAfter((string) $version, $vuln['patched'] ?? []),
+                    'url' => WordfenceFeed::link((string) $vuln['id']),
+                ];
+
+                if ($entry['fixed_in'] === null && self::affectsAllVersions($vuln)) {
+                    $unfixable[] = $entry;
+                } else {
+                    $fixable[] = $entry;
+                }
+            }
+
+            if ($fixable !== []) {
+                usort($fixable, fn ($a, $b) => self::rank($b['severity']) <=> self::rank($a['severity']));
+                $worst = $fixable[0]['severity'];
+                $fixes = array_filter(array_column($fixable, 'fixed_in'));
+                usort($fixes, 'version_compare');
+                $target = $fixes === [] ? null : end($fixes);
+                $open = count(array_filter($fixable, fn ($v) => $v['fixed_in'] === null));
+
+                $message = trans_choice(':name :version: :count known vulnerability|:name :version: :count known vulnerabilities', count($fixable), [
+                    'name' => $name,
+                    'version' => $version,
+                    'count' => count($fixable),
+                ]).' — '.($target
+                    ? __('update to :version or later', ['version' => $target])
+                    : __('no fix yet'))
+                    .($target && $open > 0 ? ' ('.__(':count without a fix yet', ['count' => $open]).')' : '');
+
+                $ids = array_column($fixable, 'id');
+                sort($ids);
+                $this->add($worst, 'vulnerable', $path, $message, [
+                    'component' => $type,
+                    'slug' => $slug,
+                    'name' => $name,
+                    'version' => $version,
+                    'update_to' => $target,
+                    'vulnerabilities' => $fixable,
+                    'source' => 'Wordfence Intelligence',
+                ], $type.'|'.$slug.'|'.$version.'|'.md5(implode(',', $ids)));
+            }
+
+            if ($unfixable !== []) {
+                $ids = array_column($unfixable, 'id');
+                sort($ids);
+                $this->add('info', 'vulnerable', $path, trans_choice(':name: :count known issue in every version, without a fix|:name: :count known issues in every version, without a fix', count($unfixable), [
+                    'name' => $name,
+                    'count' => count($unfixable),
+                ]), [
+                    'component' => $type,
+                    'slug' => $slug,
+                    'name' => $name,
+                    'version' => $version,
+                    'vulnerabilities' => $unfixable,
+                    'source' => 'Wordfence Intelligence',
+                ], $type.'|'.$slug.'|all|'.md5(implode(',', $ids)));
             }
         }
+    }
+
+    /**
+     * The lowest patched version above the installed one. The feed lists
+     * a fix per release line ("6.8.12, 6.9.11, 7.1.4"); the one that
+     * matters is the first that is newer than what runs.
+     *
+     * @param  list<string>  $patched
+     */
+    public static function firstFixAfter(string $installed, array $patched): ?string
+    {
+        $newer = array_values(array_filter($patched, fn ($v) => $v !== '' && version_compare($v, $installed, '>')));
+        if ($newer === []) {
+            return null;
+        }
+        usort($newer, 'version_compare');
+
+        // Prefer a fix on the same major.minor line when there is one.
+        $line = implode('.', array_slice(explode('.', $installed), 0, 2)).'.';
+        foreach ($newer as $v) {
+            if (str_starts_with($v, $line)) {
+                return $v;
+            }
+        }
+
+        return $newer[0];
+    }
+
+    /** @param array<string, mixed> $vuln */
+    private static function affectsAllVersions(array $vuln): bool
+    {
+        if (stripos((string) ($vuln['title'] ?? ''), 'all known versions') !== false) {
+            return true;
+        }
+
+        foreach ($vuln['ranges'] ?? [] as [$from, , $to]) {
+            if (in_array($from, ['*', ''], true) && in_array($to, ['*', ''], true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function rank(string $severity): int
+    {
+        return ['critical' => 5, 'high' => 4, 'medium' => 3, 'low' => 2, 'info' => 1][$severity] ?? 0;
+    }
+
+    /** Uploads of the site or of a WordPress in a subfolder. */
+    private static function inUploads(string $path): bool
+    {
+        return str_starts_with($path, 'wp-content/uploads/') || str_contains($path, '/wp-content/uploads/');
+    }
+
+    /**
+     * PHP source with comments blanked out. Each comment is replaced by
+     * its own newlines, so a match still reports the right line.
+     */
+    public static function withoutComments(string $contents): string
+    {
+        try {
+            $tokens = token_get_all($contents);
+        } catch (Throwable) {
+            return $contents;
+        }
+
+        $out = '';
+        foreach ($tokens as $token) {
+            if (is_array($token) && in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
+                $out .= str_repeat("\n", substr_count($token[1], "\n"));
+            } else {
+                $out .= is_array($token) ? $token[1] : $token;
+            }
+        }
+
+        return $out;
     }
 
     /**

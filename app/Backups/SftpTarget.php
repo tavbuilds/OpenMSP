@@ -3,10 +3,12 @@
 namespace App\Backups;
 
 use App\Enums\SftpAuth;
+use App\Enums\SiteProtocol;
 use App\Models\BackupSite;
 
 /**
- * One SFTP login: a customer's hosting account or the Storage Box.
+ * One login for files: a customer's hosting account (SFTP, FTPS or FTP)
+ * or the Storage Box (SFTP).
  *
  * Keys and known_hosts go to files in a private scratch folder that the
  * caller removes again; rclone and ssh both read them from there.
@@ -26,6 +28,8 @@ final class SftpTarget
         public readonly ?string $password = null,
         public readonly ?string $privateKey = null,
         public ?string $hostKey = null,
+        public readonly SiteProtocol $protocol = SiteProtocol::Sftp,
+        public readonly bool $verifyTls = true,
     ) {
         // These end up as arguments to ssh, ssh-keyscan and rclone.
         if (preg_match(self::HOST_PATTERN, $host) !== 1) {
@@ -41,7 +45,8 @@ final class SftpTarget
 
     public static function forSite(BackupSite $site): self
     {
-        $useKey = $site->sftp_auth === SftpAuth::Key;
+        // FTP has no key login; only SFTP does.
+        $useKey = $site->sftp_auth === SftpAuth::Key && ($site->protocol ?? SiteProtocol::Sftp) === SiteProtocol::Sftp;
 
         return new self(
             host: trim((string) $site->sftp_host),
@@ -50,6 +55,8 @@ final class SftpTarget
             password: $useKey ? null : $site->sftp_password,
             privateKey: $useKey ? $site->sftp_private_key : null,
             hostKey: $site->sftp_host_key,
+            protocol: $site->protocol ?? SiteProtocol::Sftp,
+            verifyTls: (bool) ($site->ftp_verify_tls ?? true),
         );
     }
 
@@ -84,6 +91,11 @@ final class SftpTarget
     public function rcloneEnv(string $remote, Scratch $scratch, Shell $shell): array
     {
         $prefix = 'RCLONE_CONFIG_'.strtoupper($remote).'_';
+
+        if ($this->protocol->isFtp()) {
+            return $this->ftpEnv($prefix, $shell);
+        }
+
         $env = [
             $prefix.'TYPE' => 'sftp',
             $prefix.'HOST' => $this->host,
@@ -109,6 +121,38 @@ final class SftpTarget
     }
 
     /**
+     * rclone's ftp backend. FTPS uses explicit TLS (AUTH TLS on port 21),
+     * or implicit TLS when the port is 990. FTP servers limit connections
+     * per account, so rclone keeps to four.
+     *
+     * @return array<string, string>
+     */
+    private function ftpEnv(string $prefix, Shell $shell): array
+    {
+        $env = [
+            $prefix.'TYPE' => 'ftp',
+            $prefix.'HOST' => $this->host,
+            $prefix.'PORT' => (string) $this->port,
+            $prefix.'USER' => $this->username,
+            $prefix.'CONCURRENCY' => '4',
+            $prefix.'IDLE_TIMEOUT' => '60s',
+        ];
+
+        if ($this->password !== null) {
+            $env[$prefix.'PASS'] = $this->obscure($this->password, $shell);
+        }
+
+        if ($this->protocol === SiteProtocol::Ftps) {
+            $env[$prefix.($this->port === 990 ? 'TLS' : 'EXPLICIT_TLS')] = 'true';
+            if (! $this->verifyTls) {
+                $env[$prefix.'NO_CHECK_CERTIFICATE'] = 'true';
+            }
+        }
+
+        return $env;
+    }
+
+    /**
      * ssh with the pinned host key. A password login goes through sshpass,
      * which reads it from SSHPASS rather than from the command line.
      *
@@ -116,6 +160,10 @@ final class SftpTarget
      */
     public function sshCommand(Scratch $scratch): array
     {
+        if ($this->protocol->isFtp()) {
+            throw new BackupException(__('The SSH method needs an SFTP login. With FTP, use the temporary PHP script for the database.'));
+        }
+
         if (! filled($this->hostKey)) {
             throw new BackupException(__('The host key of :host is not known yet. Test the connection first.', ['host' => $this->host]));
         }

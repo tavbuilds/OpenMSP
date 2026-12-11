@@ -68,8 +68,8 @@ class BackupSiteInfolist
                     TextEntry::make('company.name')->label(__('Customer'))->placeholder(__('Internal')),
                     TextEntry::make('url')->label(__('Site address'))->url(fn ($state) => $state)->openUrlInNewTab(),
                     TextEntry::make('sftp')
-                        ->label(__('SFTP'))
-                        ->state(fn (BackupSite $record) => $record->sftp_username.'@'.$record->sftp_host.':'.$record->sftp_port)
+                        ->label(__('Hosting login'))
+                        ->state(fn (BackupSite $record) => strtoupper($record->protocol?->value ?? 'sftp').' · '.$record->sftp_username.'@'.$record->sftp_host.':'.$record->sftp_port)
                         ->fontFamily(FontFamily::Mono),
                     TextEntry::make('sftp_public_key')
                         ->label(__('Public key'))
