@@ -1076,5 +1076,7 @@
   "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "La connexion SSH a échoué (:error). Avec une clé : la clé publique est-elle ajoutée dans le panneau, et le compte a-t-il l’accès SSH ?",
   "The host name :host is not valid.": "Le nom d’hôte :host n’est pas valide.",
   "The username :user is not valid.": "Le nom d’utilisateur :user n’est pas valide.",
-  "The port must be between 1 and 65535.": "Le port doit être compris entre 1 et 65535."
+  "The port must be between 1 and 65535.": "Le port doit être compris entre 1 et 65535.",
+  "Leave empty to keep the current password. After changing the host, port or username, enter it again.": "Laisser vide pour garder le mot de passe actuel. Après un changement d’hôte, de port ou d’utilisateur, saisissez-le à nouveau.",
+  "The host, port or username changed: enter the password again.": "L’hôte, le port ou l’utilisateur a changé : saisissez à nouveau le mot de passe."
 }

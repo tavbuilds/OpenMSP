@@ -109,7 +109,7 @@ class BackupSiteForm
                         ->visible(fn (Get $get) => self::auth($get) === SftpAuth::Password)
                         ->required(fn (string $operation, Get $get) => $operation === 'create' && self::auth($get) === SftpAuth::Password)
                         ->dehydrated(fn ($state) => filled($state))
-                        ->helperText(fn (string $operation) => $operation === 'edit' ? __('Leave empty to keep the current password.') : null),
+                        ->helperText(fn (string $operation) => $operation === 'edit' ? __('Leave empty to keep the current password. After changing the host, port or username, enter it again.') : null),
                     // A key OpenMSP generated: the private half stays out of
                     // sight, the public half is what goes into the panel.
                     Hidden::make('sftp_private_key')
@@ -273,6 +273,16 @@ class BackupSiteForm
     private static function detect(Get $get, Set $set, mixed $livewire): void
     {
         $record = method_exists($livewire, 'getRecord') ? $livewire->getRecord() : null;
+        $record = $record instanceof BackupSite ? $record : null;
+        $target = [
+            'sftp_host' => $get('sftp_host'),
+            'sftp_port' => $get('sftp_port') ?: 22,
+            'sftp_username' => $get('sftp_username'),
+            'url' => $get('url'),
+        ];
+        // A stored password is never sent to a host it was not entered for.
+        $storedPassword = $record?->passwordStillFor($target) ? $record->sftp_password : null;
+        $storedDbPassword = $record?->databasePasswordStillFor($target) ? $record->db_password : null;
         $site = new BackupSite;
         $site->forceFill([
             'name' => (string) $get('name'),
@@ -281,7 +291,7 @@ class BackupSiteForm
             'sftp_port' => (int) ($get('sftp_port') ?: 22),
             'sftp_username' => (string) $get('sftp_username'),
             'sftp_auth' => self::auth($get),
-            'sftp_password' => filled($get('sftp_password')) ? $get('sftp_password') : $record?->sftp_password,
+            'sftp_password' => filled($get('sftp_password')) ? $get('sftp_password') : $storedPassword,
             'sftp_private_key' => filled($get('sftp_private_key')) ? $get('sftp_private_key') : $record?->sftp_private_key,
             'sftp_host_key' => $get('sftp_host_key'),
             'wp_path' => (string) $get('wp_path'),
@@ -289,7 +299,7 @@ class BackupSiteForm
             'db_host' => $get('db_host'),
             'db_name' => $get('db_name'),
             'db_username' => $get('db_username'),
-            'db_password' => filled($get('db_password')) ? $get('db_password') : $record?->db_password,
+            'db_password' => filled($get('db_password')) ? $get('db_password') : $storedDbPassword,
         ]);
 
         if (! filled($site->sftp_host) || ! filled($site->sftp_username)) {

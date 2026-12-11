@@ -13,6 +13,7 @@ use App\Backups\SiteConnection;
 use App\Enums\BackupStatus;
 use App\Enums\BackupTrigger;
 use App\Filament\Resources\BackupSites\Pages\CreateBackupSite;
+use App\Filament\Resources\BackupSites\Pages\EditBackupSite;
 use App\Jobs\RunBackup;
 use App\Models\BackupSite;
 use App\Models\User;
@@ -492,5 +493,37 @@ class WordPressBackupTest extends TestCase
             ])
             ->call('create')
             ->assertHasFormErrors(['sftp_host', 'sftp_username']);
+    }
+
+    public function test_a_stored_password_does_not_follow_a_changed_host(): void
+    {
+        $this->actingAs(User::factory()->sales()->create());
+        $site = $this->site(['db_password' => 'db-secret']);
+
+        // Same target, password left empty: kept.
+        Livewire::test(EditBackupSite::class, ['record' => $site->getKey()])
+            ->fillForm(['notes' => 'checked'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+        $this->assertSame('site-secret', $site->fresh()->sftp_password);
+        $this->assertSame('db-secret', $site->fresh()->db_password);
+
+        // Another host without the password again: refused.
+        Livewire::test(EditBackupSite::class, ['record' => $site->getKey()])
+            ->fillForm(['sftp_host' => 'attacker.example'])
+            ->call('save')
+            ->assertHasErrors(['data.sftp_password']);
+        $this->assertSame('ftp.shop.example', $site->fresh()->sftp_host);
+
+        // Another site address: the stored database password is dropped.
+        Livewire::test(EditBackupSite::class, ['record' => $site->getKey()])
+            ->fillForm(['url' => 'https://attacker.example'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+        $this->assertNull($site->fresh()->db_password);
+        $this->assertSame('site-secret', $site->fresh()->sftp_password);
+
+        $this->assertTrue($site->fresh()->passwordStillFor(['sftp_host' => 'ftp.shop.example', 'sftp_port' => 22, 'sftp_username' => 'shop']));
+        $this->assertFalse($site->fresh()->passwordStillFor(['sftp_host' => 'ftp.shop.example', 'sftp_port' => 2222, 'sftp_username' => 'shop']));
     }
 }

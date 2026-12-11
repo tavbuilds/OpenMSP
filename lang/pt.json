@@ -1076,5 +1076,7 @@
   "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "O início de sessão SSH falhou (:error). Com chave: a chave pública está no painel e a conta tem acesso SSH?",
   "The host name :host is not valid.": "O nome do anfitrião :host não é válido.",
   "The username :user is not valid.": "O utilizador :user não é válido.",
-  "The port must be between 1 and 65535.": "A porta tem de estar entre 1 e 65535."
+  "The port must be between 1 and 65535.": "A porta tem de estar entre 1 e 65535.",
+  "Leave empty to keep the current password. After changing the host, port or username, enter it again.": "Deixe vazio para manter a palavra-passe atual. Depois de mudar anfitrião, porta ou utilizador, introduza-a de novo.",
+  "The host, port or username changed: enter the password again.": "O anfitrião, a porta ou o utilizador mudou: introduza de novo a palavra-passe."
 }

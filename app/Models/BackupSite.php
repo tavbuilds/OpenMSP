@@ -125,6 +125,33 @@ class BackupSite extends Model
         return $slug;
     }
 
+    /**
+     * May the stored SFTP password still be used for this login target?
+     * A password goes to whichever server is asked, so it is only reused
+     * for the host, port and user it was entered for. A private key never
+     * leaves OpenMSP during a login, so it needs no such check.
+     *
+     * @param  array<string, mixed>  $target  host, port, username
+     */
+    public function passwordStillFor(array $target): bool
+    {
+        return trim((string) ($target['sftp_host'] ?? '')) === (string) $this->sftp_host
+            && (int) ($target['sftp_port'] ?? 22) === (int) $this->sftp_port
+            && trim((string) ($target['sftp_username'] ?? '')) === (string) $this->sftp_username;
+    }
+
+    /**
+     * The database password reaches the site address (temporary script)
+     * and the SFTP host (SSH method); it stays only while both are the same.
+     *
+     * @param  array<string, mixed>  $target
+     */
+    public function databasePasswordStillFor(array $target): bool
+    {
+        return $this->passwordStillFor($target)
+            && rtrim(trim((string) ($target['url'] ?? '')), '/') === $this->siteUrl();
+    }
+
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);

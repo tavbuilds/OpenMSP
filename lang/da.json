@@ -1076,5 +1076,7 @@
   "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "SSH-login mislykkedes (:error). Med nøgle: er den offentlige nøgle tilføjet i panelet, og har kontoen SSH-adgang?",
   "The host name :host is not valid.": "Værtsnavnet :host er ugyldigt.",
   "The username :user is not valid.": "Brugernavnet :user er ugyldigt.",
-  "The port must be between 1 and 65535.": "Porten skal være mellem 1 og 65535."
+  "The port must be between 1 and 65535.": "Porten skal være mellem 1 og 65535.",
+  "Leave empty to keep the current password. After changing the host, port or username, enter it again.": "Lad stå tomt for at beholde den nuværende adgangskode. Efter ændring af vært, port eller brugernavn skal den indtastes igen.",
+  "The host, port or username changed: enter the password again.": "Vært, port eller brugernavn er ændret: indtast adgangskoden igen."
 }

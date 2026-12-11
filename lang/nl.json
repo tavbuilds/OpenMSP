@@ -1100,5 +1100,7 @@
   "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "Het inloggen via SSH is mislukt (:error). Met een sleutel: staat de publieke sleutel in het controlepaneel, en heeft het account SSH-toegang?",
   "The host name :host is not valid.": "De hostnaam :host is ongeldig.",
   "The username :user is not valid.": "De gebruikersnaam :user is ongeldig.",
-  "The port must be between 1 and 65535.": "De poort moet tussen 1 en 65535 liggen."
+  "The port must be between 1 and 65535.": "De poort moet tussen 1 en 65535 liggen.",
+  "Leave empty to keep the current password. After changing the host, port or username, enter it again.": "Leeg laten om het huidige wachtwoord te houden. Na het wijzigen van host, poort of gebruikersnaam vul je het opnieuw in.",
+  "The host, port or username changed: enter the password again.": "Host, poort of gebruikersnaam is gewijzigd: vul het wachtwoord opnieuw in."
 }

@@ -1076,5 +1076,7 @@
   "The SSH login failed (:error). With a key: is the public key added in the control panel, and does the account have SSH access?": "SSH-kirjautuminen epäonnistui (:error). Avaimella: onko julkinen avain lisätty paneeliin ja onko tilillä SSH-pääsy?",
   "The host name :host is not valid.": "Palvelimen nimi :host ei kelpaa.",
   "The username :user is not valid.": "Käyttäjätunnus :user ei kelpaa.",
-  "The port must be between 1 and 65535.": "Portin on oltava välillä 1–65535."
+  "The port must be between 1 and 65535.": "Portin on oltava välillä 1–65535.",
+  "Leave empty to keep the current password. After changing the host, port or username, enter it again.": "Jätä tyhjäksi säilyttääksesi nykyisen salasanan. Jos palvelin, portti tai käyttäjä muuttuu, anna se uudelleen.",
+  "The host, port or username changed: enter the password again.": "Palvelin, portti tai käyttäjätunnus muuttui: anna salasana uudelleen."
 }
