@@ -1078,5 +1078,6 @@
   "The username :user is not valid.": "Le nom d’utilisateur :user n’est pas valide.",
   "The port must be between 1 and 65535.": "Le port doit être compris entre 1 et 65535.",
   "Leave empty to keep the current password. After changing the host, port or username, enter it again.": "Laisser vide pour garder le mot de passe actuel. Après un changement d’hôte, de port ou d’utilisateur, saisissez-le à nouveau.",
-  "The host, port or username changed: enter the password again.": "L’hôte, le port ou l’utilisateur a changé : saisissez à nouveau le mot de passe."
+  "The host, port or username changed: enter the password again.": "L’hôte, le port ou l’utilisateur a changé : saisissez à nouveau le mot de passe.",
+  "Enter the password.": "Saisissez le mot de passe."
 }

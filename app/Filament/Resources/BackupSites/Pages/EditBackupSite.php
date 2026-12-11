@@ -40,11 +40,22 @@ class EditBackupSite extends EditRecord
         $auth = $data['sftp_auth'] ?? null;
         $auth = $auth instanceof SftpAuth ? $auth : SftpAuth::tryFrom((string) $auth);
 
-        if ($auth === SftpAuth::Password
-            && ! filled($data['sftp_password'] ?? null)
-            && ! $site->passwordStillFor($target)) {
+        // Whatever the login method: a stored password must not survive a
+        // change of target, or switching to a key, changing the host and
+        // switching back would hand it to the new server after all.
+        if (! filled($data['sftp_password'] ?? null) && ! $site->passwordStillFor($target)) {
+            if ($auth === SftpAuth::Password) {
+                throw ValidationException::withMessages([
+                    'data.sftp_password' => __('The host, port or username changed: enter the password again.'),
+                ]);
+            }
+
+            $data['sftp_password'] = null;
+        }
+
+        if ($auth === SftpAuth::Password && ! filled($data['sftp_password'] ?? null) && ! filled($site->sftp_password)) {
             throw ValidationException::withMessages([
-                'data.sftp_password' => __('The host, port or username changed: enter the password again.'),
+                'data.sftp_password' => __('Enter the password.'),
             ]);
         }
 

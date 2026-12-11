@@ -1078,5 +1078,6 @@
   "The username :user is not valid.": ":user kullanıcı adı geçersiz.",
   "The port must be between 1 and 65535.": "Port 1 ile 65535 arasında olmalı.",
   "Leave empty to keep the current password. After changing the host, port or username, enter it again.": "Mevcut parolayı korumak için boş bırakın. Sunucu, port veya kullanıcı adı değişirse yeniden girin.",
-  "The host, port or username changed: enter the password again.": "Sunucu, port veya kullanıcı adı değişti: parolayı yeniden girin."
+  "The host, port or username changed: enter the password again.": "Sunucu, port veya kullanıcı adı değişti: parolayı yeniden girin.",
+  "Enter the password.": "Parolayı girin."
 }
