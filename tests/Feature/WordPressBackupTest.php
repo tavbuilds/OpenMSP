@@ -12,6 +12,7 @@ use App\Backups\Shell;
 use App\Backups\SiteConnection;
 use App\Enums\BackupStatus;
 use App\Enums\BackupTrigger;
+use App\Enums\SftpAuth;
 use App\Filament\Resources\BackupSites\Pages\CreateBackupSite;
 use App\Filament\Resources\BackupSites\Pages\EditBackupSite;
 use App\Jobs\RunBackup;
@@ -525,5 +526,26 @@ class WordPressBackupTest extends TestCase
 
         $this->assertTrue($site->fresh()->passwordStillFor(['sftp_host' => 'ftp.shop.example', 'sftp_port' => 22, 'sftp_username' => 'shop']));
         $this->assertFalse($site->fresh()->passwordStillFor(['sftp_host' => 'ftp.shop.example', 'sftp_port' => 2222, 'sftp_username' => 'shop']));
+    }
+
+    public function test_switching_to_a_key_and_back_does_not_carry_the_password_to_a_new_host(): void
+    {
+        $this->actingAs(User::factory()->sales()->create());
+        $site = $this->site();
+
+        // Key login with another host: the stored password is dropped.
+        Livewire::test(EditBackupSite::class, ['record' => $site->getKey()])
+            ->fillForm(['sftp_auth' => 'key', 'sftp_private_key' => 'a-key', 'sftp_host' => 'attacker.example'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+        $this->assertNull($site->fresh()->sftp_password);
+
+        // Back to password login without typing one: refused, nothing to reuse.
+        Livewire::test(EditBackupSite::class, ['record' => $site->getKey()])
+            ->fillForm(['sftp_auth' => 'password'])
+            ->call('save')
+            ->assertHasErrors(['data.sftp_password']);
+        $this->assertNull($site->fresh()->sftp_password);
+        $this->assertSame(SftpAuth::Key, $site->fresh()->sftp_auth);
     }
 }

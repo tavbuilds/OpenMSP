@@ -1078,5 +1078,6 @@
   "The username :user is not valid.": "El usuario :user no es válido.",
   "The port must be between 1 and 65535.": "El puerto debe estar entre 1 y 65535.",
   "Leave empty to keep the current password. After changing the host, port or username, enter it again.": "Déjalo vacío para conservar la contraseña actual. Si cambias host, puerto o usuario, vuelve a escribirla.",
-  "The host, port or username changed: enter the password again.": "Cambió el host, el puerto o el usuario: vuelve a escribir la contraseña."
+  "The host, port or username changed: enter the password again.": "Cambió el host, el puerto o el usuario: vuelve a escribir la contraseña.",
+  "Enter the password.": "Escribe la contraseña."
 }
