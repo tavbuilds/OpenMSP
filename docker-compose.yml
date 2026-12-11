@@ -82,6 +82,22 @@ services:
     networks:
       - msp
 
+  # WordPress backups and restores (long jobs, own queue)
+  backup-worker:
+    image: msp-platform-app
+    restart: unless-stopped
+    working_dir: /var/www/html
+    command: php artisan queue:work backups --queue=backups --sleep=5 --tries=30 --timeout=25200 --memory=1024
+    volumes:
+      - ./:/var/www/html
+    env_file:
+      - .env
+    depends_on:
+      - app
+      - db
+    networks:
+      - msp
+
 networks:
   msp:
     driver: bridge

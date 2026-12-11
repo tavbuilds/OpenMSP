@@ -110,6 +110,29 @@ services:
     networks:
       - msp
 
+  # WordPress backups and restores run for hours, so they get their own
+  # worker and their own queue; ordinary mail and syncs are never stuck
+  # behind them. One worker = one backup at a time, which is kind to both
+  # the customers' hosting and the Storage Box.
+  backup-worker:
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile.prod
+    image: msp-platform:latest
+    pull_policy: build
+    restart: unless-stopped
+    command: php artisan queue:work backups --queue=backups --sleep=5 --tries=30 --timeout=25200 --memory=1024
+    stop_grace_period: 60s
+    environment:
+      <<: *openmsp-php-env
+    volumes:
+      - storage:/var/www/html/storage
+    depends_on:
+      - app
+      - db
+    networks:
+      - msp
+
   scheduler:
     build:
       context: .

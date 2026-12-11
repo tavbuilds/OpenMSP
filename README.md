@@ -105,6 +105,7 @@ docker compose exec app php artisan test   # 161 tests
 | **MCP server** | `{APP_URL}/mcp`, built in — OAuth or bearer. Set it up under **System → MCP** → [mcp/README.md](mcp/README.md) |
 | **Webhooks** | One unguessable URL per endpoint for certificate monitors → [docs/ENDPOINTS.md](docs/ENDPOINTS.md) |
 | **Openprovider** | Domains and per-TLD purchase prices, on a nightly sync → [docs/DOMAINS.md](docs/DOMAINS.md) |
+| **WordPress backups** | Nightly encrypted snapshots over SFTP to a Storage Box, with a malware and vulnerability scan, download and restore → [docs/BACKUPS.md](docs/BACKUPS.md) |
 
 ---
 
@@ -214,7 +215,7 @@ Before you go live:
 
 ## 📚 Docs
 
-[Onboarding](docs/ONBOARDING.md) · [Deploy](DEPLOY.md) · [Secrets](docs/SECRETS.md) · [Portal](docs/PORTAL.md) · [Endpoints](docs/ENDPOINTS.md) · [Contracts](docs/CONTRACTS.md) · [Domains](docs/DOMAINS.md) · [Passkeys](docs/PASSKEYS.md) · [Agent API](AGENT.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[Onboarding](docs/ONBOARDING.md) · [Deploy](DEPLOY.md) · [Secrets](docs/SECRETS.md) · [Portal](docs/PORTAL.md) · [Endpoints](docs/ENDPOINTS.md) · [Contracts](docs/CONTRACTS.md) · [Domains](docs/DOMAINS.md) · [Backups](docs/BACKUPS.md) · [Passkeys](docs/PASSKEYS.md) · [Agent API](AGENT.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 ## 🤝 Contributing
 

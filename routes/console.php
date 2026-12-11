@@ -38,3 +38,16 @@ Schedule::command('openprovider:sync')
 Schedule::command('uptime-kuma:sync')
     ->dailyAt('06:50')
     ->timezone($tz);
+
+// WordPress backups: each site's own time (default 03:00) is checked every
+// minute, so a server that was down at that moment catches up afterwards.
+Schedule::command('backups:dispatch')
+    ->everyMinute()
+    ->withoutOverlapping();
+
+Schedule::command('backups:wordfence-update')
+    ->dailyAt('02:30')
+    ->timezone($tz);
+
+Schedule::command('backups:prune-downloads')
+    ->hourly();

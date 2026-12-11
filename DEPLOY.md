@@ -10,7 +10,7 @@ environment variables. No bind mounts.
 
 Copy [`.env.production.example`](.env.production.example) and fill it in.
 Quote values that contain spaces (`APP_NAME="Tav IT Support"`). `app`, `queue`,
-and `scheduler` get **the same** variables. Full notes:
+`backup-worker` and `scheduler` get **the same** variables. Full notes:
 [docs/SECRETS.md](docs/SECRETS.md).
 
 The stack:
@@ -21,7 +21,8 @@ The stack:
 | `web` | Nginx, host port `APP_PORT` (default 8090) |
 | `db` | PostgreSQL 16 |
 | `queue` | Mail / notifications |
-| `scheduler` | Daily reminders (contracts, certificates, planning) |
+| `backup-worker` | WordPress backups and restores, one at a time ([docs/BACKUPS.md](docs/BACKUPS.md)) |
+| `scheduler` | Daily reminders (contracts, certificates, planning), nightly backups |
 
 Health check: `GET /up`.
 

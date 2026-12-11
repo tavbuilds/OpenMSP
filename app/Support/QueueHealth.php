@@ -23,6 +23,12 @@ class QueueHealth
     /** A job older than this with nobody touching it means no worker. */
     private const STALE_AFTER_MINUTES = 5;
 
+    /**
+     * Backups wait their turn behind each other for hours on their own
+     * worker; that is a queue doing its job, not a stalled one.
+     */
+    private const LONG_QUEUE = 'backups';
+
     public static function inspectable(): bool
     {
         return config('queue.default') === 'database' && Schema::hasTable('jobs');
@@ -30,7 +36,15 @@ class QueueHealth
 
     public static function pending(): int
     {
-        return self::inspectable() ? self::count('jobs') : 0;
+        if (! self::inspectable()) {
+            return 0;
+        }
+
+        try {
+            return (int) DB::table('jobs')->where('queue', '!=', self::LONG_QUEUE)->count();
+        } catch (Throwable) {
+            return 0;
+        }
     }
 
     public static function failed(): int
@@ -46,7 +60,7 @@ class QueueHealth
         }
 
         try {
-            $timestamp = DB::table('jobs')->min('created_at');
+            $timestamp = DB::table('jobs')->where('queue', '!=', self::LONG_QUEUE)->min('created_at');
         } catch (Throwable) {
             return null;
         }

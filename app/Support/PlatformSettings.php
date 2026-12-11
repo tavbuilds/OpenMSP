@@ -93,6 +93,36 @@ class PlatformSettings
 
     public const UPTIME_KUMA_LAST_ERROR = 'uptime_kuma.last_error';
 
+    /** Hetzner Storage Box (or any SFTP host) that holds the restic repositories. */
+    public const BACKUP_BOX_HOST = 'backups.box_host';
+
+    public const BACKUP_BOX_PORT = 'backups.box_port';
+
+    public const BACKUP_BOX_USERNAME = 'backups.box_username';
+
+    public const BACKUP_BOX_PASSWORD = 'backups.box_password';
+
+    public const BACKUP_BOX_PRIVATE_KEY = 'backups.box_private_key';
+
+    public const BACKUP_BOX_PUBLIC_KEY = 'backups.box_public_key';
+
+    public const BACKUP_BOX_HOST_KEY = 'backups.box_host_key';
+
+    public const BACKUP_PATH_PREFIX = 'backups.path_prefix';
+
+    /** Second restic key on every repository; the operator keeps a copy. */
+    public const BACKUP_RECOVERY_PASSWORD = 'backups.recovery_password';
+
+    public const BACKUP_RECOVERY_SHOWN_AT = 'backups.recovery_shown_at';
+
+    public const BACKUP_DEFAULT_RUN_AT = 'backups.default_run_at';
+
+    public const BACKUP_WORDFENCE_API_KEY = 'backups.wordfence_api_key';
+
+    public const BACKUP_WORDFENCE_UPDATED_AT = 'backups.wordfence_updated_at';
+
+    public const BACKUP_WORDFENCE_LAST_ERROR = 'backups.wordfence_last_error';
+
     public const REQUIRE_MFA = 'security.require_mfa';
 
     public const ONBOARDING_COMPLETED = 'onboarding.completed';
@@ -114,6 +144,10 @@ class PlatformSettings
         self::OPENPROVIDER_PASSWORD,
         self::UPTIME_KUMA_API_KEY,
         self::UPTIME_KUMA_PASSWORD,
+        self::BACKUP_BOX_PASSWORD,
+        self::BACKUP_BOX_PRIVATE_KEY,
+        self::BACKUP_RECOVERY_PASSWORD,
+        self::BACKUP_WORDFENCE_API_KEY,
     ];
 
     public static function ready(): bool

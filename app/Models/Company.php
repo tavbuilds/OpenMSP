@@ -54,6 +54,11 @@ class Company extends Model
         return $this->hasMany(PlannedTask::class);
     }
 
+    public function backupSites(): HasMany
+    {
+        return $this->hasMany(BackupSite::class);
+    }
+
     // --- Key figures over de actieve contracten -------------------------
 
     /**

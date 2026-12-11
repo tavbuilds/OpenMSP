@@ -1,0 +1,485 @@
+<?php
+/**
+ * OpenMSP backup agent — temporary.
+ *
+ * Uploaded over SFTP for one backup or restore and deleted again right
+ * after. It only answers POST requests carrying the one-time token and
+ * removes itself once it has expired. Written for PHP 7.0 and up.
+ */
+
+@ini_set('display_errors', '0');
+@error_reporting(0);
+
+const OMSP_TOKEN_HASH = '{{TOKEN_HASH}}';
+const OMSP_EXPIRES = {{EXPIRES}};
+const OMSP_VERSION = '1';
+
+function omsp_not_found()
+{
+    if (!headers_sent()) {
+        header('HTTP/1.1 404 Not Found');
+        header('Content-Type: text/plain');
+    }
+    echo 'Not found';
+    exit;
+}
+
+if (time() > OMSP_EXPIRES) {
+    @unlink(__FILE__);
+    omsp_not_found();
+}
+
+if (!isset($_SERVER['REQUEST_METHOD']) || $_SERVER['REQUEST_METHOD'] !== 'POST') {
+    omsp_not_found();
+}
+
+$omsp_token = isset($_POST['token']) ? (string) $_POST['token'] : '';
+if ($omsp_token === '' || !hash_equals(OMSP_TOKEN_HASH, hash('sha256', $omsp_token))) {
+    omsp_not_found();
+}
+
+@set_time_limit(0);
+@ignore_user_abort(true);
+@ini_set('memory_limit', '512M');
+header('X-Robots-Tag: noindex, nofollow');
+header('Cache-Control: no-store');
+header('X-Accel-Buffering: no');
+while (ob_get_level() > 0) {
+    @ob_end_clean();
+}
+
+function omsp_json($data, $code = 200)
+{
+    if (!headers_sent()) {
+        header('HTTP/1.1 ' . $code . ' ' . ($code === 200 ? 'OK' : 'Error'));
+        header('Content-Type: application/json');
+    }
+    echo json_encode($data);
+    exit;
+}
+
+function omsp_root()
+{
+    return __DIR__;
+}
+
+function omsp_config_file()
+{
+    $here = omsp_root() . '/wp-config.php';
+    if (is_file($here)) {
+        return $here;
+    }
+    $up = dirname(omsp_root()) . '/wp-config.php';
+    if (is_file($up) && !is_file(dirname(omsp_root()) . '/wp-settings.php')) {
+        return $up;
+    }
+    return null;
+}
+
+function omsp_unescape($value, $quote)
+{
+    if ($quote === "'") {
+        return str_replace(array("\\\\", "\\'"), array("\\", "'"), $value);
+    }
+    return stripcslashes($value);
+}
+
+function omsp_config()
+{
+    $file = omsp_config_file();
+    $out = array('db_name' => null, 'db_user' => null, 'db_password' => null, 'db_host' => null, 'table_prefix' => null);
+    if ($file === null) {
+        return $out;
+    }
+    $code = (string) file_get_contents($file);
+    $code = preg_replace('#/\*.*?\*/#s', '', $code);
+    $code = preg_replace('#^\s*(//|\#).*$#m', '', $code);
+    $map = array('db_name' => 'DB_NAME', 'db_user' => 'DB_USER', 'db_password' => 'DB_PASSWORD', 'db_host' => 'DB_HOST');
+    foreach ($map as $key => $name) {
+        $pattern = '/define\s*\(\s*([\'"])' . $name . '\1\s*,\s*([\'"])((?:\\\\.|(?!\2).)*)\2\s*\)/si';
+        if (preg_match($pattern, $code, $m)) {
+            $out[$key] = omsp_unescape($m[3], $m[2]);
+        }
+    }
+    if (preg_match('/\$table_prefix\s*=\s*([\'"])((?:\\\\.|(?!\1).)*)\1\s*;/s', $code, $m)) {
+        $out['table_prefix'] = omsp_unescape($m[2], $m[1]);
+    }
+    return $out;
+}
+
+function omsp_db_settings()
+{
+    $cfg = omsp_config();
+    foreach (array('db_host', 'db_name', 'db_user', 'db_password') as $key) {
+        if (isset($_POST[$key]) && $_POST[$key] !== '') {
+            $cfg[$key] = (string) $_POST[$key];
+        }
+    }
+    return $cfg;
+}
+
+function omsp_connect($cfg)
+{
+    if (!class_exists('mysqli')) {
+        omsp_json(array('ok' => false, 'error' => 'The mysqli extension is not available.'), 500);
+    }
+    $host = $cfg['db_host'] ? $cfg['db_host'] : 'localhost';
+    $port = null;
+    $socket = null;
+    if (preg_match('/^\[(.+)\](?::(\d+))?$/', $host, $m)) {
+        $host = $m[1];
+        $port = isset($m[2]) ? (int) $m[2] : null;
+    } elseif (substr_count($host, ':') === 1) {
+        $parts = explode(':', $host, 2);
+        $host = $parts[0];
+        if (preg_match('/^\d+$/', $parts[1])) {
+            $port = (int) $parts[1];
+        } elseif ($parts[1] !== '') {
+            $socket = $parts[1];
+        }
+    }
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $db = mysqli_init();
+    $db->options(MYSQLI_OPT_CONNECT_TIMEOUT, 20);
+    if (!@$db->real_connect($host, $cfg['db_user'], $cfg['db_password'], $cfg['db_name'], $port, $socket)) {
+        omsp_json(array('ok' => false, 'error' => 'Database connection failed: ' . mysqli_connect_error()), 500);
+    }
+    if (!$db->set_charset('utf8mb4')) {
+        $db->set_charset('utf8');
+    }
+    return $db;
+}
+
+/* ---------------------------------------------------------------- ping */
+
+function omsp_ping()
+{
+    $cfg = omsp_db_settings();
+    $db = omsp_connect($cfg);
+    $tables = 0;
+    if ($res = $db->query('SHOW TABLES')) {
+        $tables = $res->num_rows;
+        $res->free();
+    }
+    $version = null;
+    if (is_file(omsp_root() . '/wp-includes/version.php')) {
+        $src = (string) file_get_contents(omsp_root() . '/wp-includes/version.php');
+        if (preg_match('/\$wp_version\s*=\s*[\'"]([^\'"]+)[\'"]/', $src, $m)) {
+            $version = $m[1];
+        }
+    }
+    omsp_json(array(
+        'ok' => true,
+        'agent' => OMSP_VERSION,
+        'php' => PHP_VERSION,
+        'zlib' => function_exists('deflate_init'),
+        'wordpress' => $version,
+        'db_name' => $cfg['db_name'],
+        'table_prefix' => $cfg['table_prefix'],
+        'tables' => $tables,
+        'server' => $db->server_info,
+    ));
+}
+
+/* ---------------------------------------------------------------- dump */
+
+$omsp_z = null;
+$omsp_buffer = '';
+
+function omsp_out($text, $flush = false)
+{
+    global $omsp_z, $omsp_buffer;
+    $omsp_buffer .= $text;
+    if (!$flush && strlen($omsp_buffer) < 262144) {
+        return;
+    }
+    if ($omsp_z !== null) {
+        echo deflate_add($omsp_z, $omsp_buffer, ZLIB_SYNC_FLUSH);
+    } else {
+        echo $omsp_buffer;
+    }
+    $omsp_buffer = '';
+    flush();
+}
+
+function omsp_finish()
+{
+    global $omsp_z, $omsp_buffer;
+    if ($omsp_z !== null) {
+        echo deflate_add($omsp_z, $omsp_buffer, ZLIB_FINISH);
+    } else {
+        echo $omsp_buffer;
+    }
+    $omsp_buffer = '';
+    flush();
+}
+
+function omsp_value($value, $field)
+{
+    if ($value === null) {
+        return 'NULL';
+    }
+    $blobTypes = array(MYSQLI_TYPE_TINY_BLOB, MYSQLI_TYPE_MEDIUM_BLOB, MYSQLI_TYPE_LONG_BLOB, MYSQLI_TYPE_BLOB, MYSQLI_TYPE_STRING, MYSQLI_TYPE_VAR_STRING);
+    if ($field->charsetnr == 63 && in_array($field->type, $blobTypes, true)) {
+        return $value === '' ? "''" : '0x' . bin2hex($value);
+    }
+    if ($field->type == MYSQLI_TYPE_BIT) {
+        return '0x' . bin2hex($value);
+    }
+    if (($field->flags & MYSQLI_NUM_FLAG) && is_numeric($value)) {
+        return $value;
+    }
+    return null;
+}
+
+function omsp_dump()
+{
+    global $omsp_z;
+    $cfg = omsp_db_settings();
+    $db = omsp_connect($cfg);
+    $prefixOnly = !empty($_POST['prefix_only']) && $cfg['table_prefix'] !== null && $cfg['table_prefix'] !== '';
+
+    header('Content-Type: application/octet-stream');
+    if (function_exists('deflate_init')) {
+        $omsp_z = deflate_init(ZLIB_ENCODING_GZIP, array('level' => 6));
+        header('X-OpenMSP-Encoding: gzip');
+    } else {
+        header('X-OpenMSP-Encoding: plain');
+    }
+
+    $tables = array();
+    $views = array();
+    $res = $db->query('SHOW FULL TABLES');
+    while ($row = $res->fetch_row()) {
+        if ($prefixOnly && strpos($row[0], $cfg['table_prefix']) !== 0) {
+            continue;
+        }
+        if (strtoupper($row[1]) === 'VIEW') {
+            $views[] = $row[0];
+        } else {
+            $tables[] = $row[0];
+        }
+    }
+    $res->free();
+
+    omsp_out("-- OpenMSP database dump\n");
+    omsp_out('-- Database: ' . $cfg['db_name'] . "\n");
+    omsp_out('-- Server: ' . $db->server_info . "\n");
+    omsp_out('-- Created: ' . gmdate('Y-m-d H:i:s') . " UTC\n\n");
+    omsp_out("SET NAMES utf8mb4;\n");
+    omsp_out("SET FOREIGN_KEY_CHECKS=0;\n");
+    omsp_out("SET UNIQUE_CHECKS=0;\n");
+    omsp_out("SET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\n\n");
+
+    foreach ($tables as $table) {
+        $q = '`' . str_replace('`', '``', $table) . '`';
+        $create = $db->query('SHOW CREATE TABLE ' . $q);
+        if (!$create) {
+            omsp_out('-- OpenMSP error: SHOW CREATE TABLE ' . $table . ': ' . $db->error . "\n", true);
+            omsp_finish();
+            exit;
+        }
+        $row = $create->fetch_row();
+        $create->free();
+        omsp_out("\n-- Table " . $table . "\n");
+        omsp_out('DROP TABLE IF EXISTS ' . $q . ";\n");
+        omsp_out(str_replace(array("\r\n", "\n"), ' ', $row[1]) . ";\n");
+
+        $data = $db->query('SELECT * FROM ' . $q, MYSQLI_USE_RESULT);
+        if (!$data) {
+            omsp_out('-- OpenMSP error: SELECT ' . $table . ': ' . $db->error . "\n", true);
+            omsp_finish();
+            exit;
+        }
+        $fields = $data->fetch_fields();
+        $chunk = '';
+        while ($row = $data->fetch_row()) {
+            $values = array();
+            foreach ($row as $i => $value) {
+                $special = omsp_value($value, $fields[$i]);
+                $values[] = $special !== null ? $special : "'" . $db->real_escape_string($value) . "'";
+            }
+            $tuple = '(' . implode(',', $values) . ')';
+            if ($chunk === '') {
+                $chunk = 'INSERT INTO ' . $q . ' VALUES ' . $tuple;
+            } else {
+                $chunk .= ',' . $tuple;
+            }
+            if (strlen($chunk) > 1000000) {
+                omsp_out($chunk . ";\n");
+                $chunk = '';
+            }
+        }
+        if ($db->errno) {
+            omsp_out('-- OpenMSP error: reading ' . $table . ': ' . $db->error . "\n", true);
+            omsp_finish();
+            exit;
+        }
+        $data->free();
+        if ($chunk !== '') {
+            omsp_out($chunk . ";\n");
+        }
+    }
+
+    foreach ($views as $view) {
+        $q = '`' . str_replace('`', '``', $view) . '`';
+        $create = $db->query('SHOW CREATE VIEW ' . $q);
+        if ($create && ($row = $create->fetch_row())) {
+            $sql = preg_replace('/\sDEFINER=`[^`]*`@`[^`]*`/', '', $row[1]);
+            omsp_out("\n-- View " . $view . "\n");
+            omsp_out('DROP VIEW IF EXISTS ' . $q . ";\n");
+            omsp_out(str_replace(array("\r\n", "\n"), ' ', $sql) . ";\n");
+        }
+    }
+
+    omsp_out("\nSET FOREIGN_KEY_CHECKS=1;\n");
+    omsp_out("SET UNIQUE_CHECKS=1;\n");
+    omsp_out("-- OpenMSP dump completed\n", true);
+    omsp_finish();
+    exit;
+}
+
+/* ---------------------------------------------------------------- hash */
+
+function omsp_hash()
+{
+    $excludes = array();
+    if (isset($_POST['excludes'])) {
+        $decoded = json_decode((string) $_POST['excludes'], true);
+        if (is_array($decoded)) {
+            $excludes = $decoded;
+        }
+    }
+    $extensions = array('php', 'phtml', 'phar', 'php3', 'php4', 'php5', 'php7', 'php8', 'pht', 'inc', 'js', 'htaccess', 'ini', 'html', 'htm', 'svg', 'ico', 'suspected');
+    $root = omsp_root();
+    $self = basename(__FILE__);
+
+    header('Content-Type: application/x-ndjson');
+    $iterator = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::LEAVES_ONLY,
+        RecursiveIteratorIterator::CATCH_GET_CHILD
+    );
+    $count = 0;
+    foreach ($iterator as $file) {
+        if (!$file->isFile() || $file->isLink()) {
+            continue;
+        }
+        $path = ltrim(str_replace('\\', '/', substr($file->getPathname(), strlen($root))), '/');
+        if ($path === $self) {
+            continue;
+        }
+        $name = strtolower($file->getFilename());
+        $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        if (!in_array($ext, $extensions, true) && $name !== '.htaccess' && $name !== '.user.ini') {
+            continue;
+        }
+        $skip = false;
+        foreach ($excludes as $regex) {
+            if (@preg_match($regex, $path) === 1) {
+                $skip = true;
+                break;
+            }
+        }
+        if ($skip) {
+            continue;
+        }
+        $md5 = @md5_file($file->getPathname());
+        echo json_encode(array($path, $file->getSize(), $file->getMTime(), $md5 ? $md5 : null)) . "\n";
+        if (++$count % 200 === 0) {
+            flush();
+        }
+    }
+    echo json_encode(array('#done', $count)) . "\n";
+    exit;
+}
+
+/* -------------------------------------------------------------- import */
+
+function omsp_import()
+{
+    $name = isset($_POST['file']) ? basename((string) $_POST['file']) : '';
+    if (!preg_match('/^openmsp-[A-Za-z0-9]+\.sql\.gz$/', $name)) {
+        omsp_json(array('ok' => false, 'error' => 'Invalid file name.'), 400);
+    }
+    $path = omsp_root() . '/' . $name;
+    if (!is_file($path)) {
+        omsp_json(array('ok' => false, 'error' => 'The uploaded dump is missing.'), 400);
+    }
+
+    if (!function_exists('gzopen')) {
+        @unlink($path);
+        omsp_json(array('ok' => false, 'error' => 'The zlib extension is not available; use SSH to restore this database.'), 500);
+    }
+    $db = omsp_connect(omsp_db_settings());
+    $fh = gzopen($path, 'rb');
+    if (!$fh) {
+        @unlink($path);
+        omsp_json(array('ok' => false, 'error' => 'Cannot open the dump.'), 500);
+    }
+
+    $statement = '';
+    $delimiter = ';';
+    $executed = 0;
+    $error = null;
+    while (!gzeof($fh)) {
+        $line = gzgets($fh);
+        if ($line === false) {
+            break;
+        }
+        $trimmed = trim($line);
+        if ($statement === '') {
+            if ($trimmed === '' || strpos($trimmed, '--') === 0 || strpos($trimmed, '#') === 0) {
+                continue;
+            }
+            if (stripos($trimmed, 'DELIMITER ') === 0) {
+                $delimiter = trim(substr($trimmed, 10));
+                continue;
+            }
+        }
+        $statement .= $line;
+        if (substr(rtrim($statement), -strlen($delimiter)) === $delimiter) {
+            $sql = substr(rtrim($statement), 0, -strlen($delimiter));
+            $statement = '';
+            if (trim($sql) === '') {
+                continue;
+            }
+            if (!$db->query($sql)) {
+                $error = $db->error . ' (statement ' . ($executed + 1) . ')';
+                break;
+            }
+            $executed++;
+        }
+    }
+    gzclose($fh);
+    @unlink($path);
+
+    if ($error !== null) {
+        omsp_json(array('ok' => false, 'error' => $error, 'executed' => $executed), 500);
+    }
+    omsp_json(array('ok' => true, 'executed' => $executed));
+}
+
+/* -------------------------------------------------------------- router */
+
+$omsp_action = isset($_POST['action']) ? (string) $_POST['action'] : '';
+switch ($omsp_action) {
+    case 'ping':
+        omsp_ping();
+        break;
+    case 'dump':
+        omsp_dump();
+        break;
+    case 'hash':
+        omsp_hash();
+        break;
+    case 'import':
+        omsp_import();
+        break;
+    case 'cleanup':
+        @unlink(__FILE__);
+        omsp_json(array('ok' => true));
+        break;
+    default:
+        omsp_json(array('ok' => false, 'error' => 'Unknown action.'), 400);
+}
