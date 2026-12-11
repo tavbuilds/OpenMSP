@@ -44,6 +44,17 @@ return [
             'after_commit' => false,
         ],
 
+        // Backups and restores run for hours. retry_after must be longer than
+        // the longest job, or a second worker starts the same backup again.
+        'backups' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => env('DB_QUEUE_TABLE', 'jobs'),
+            'queue' => 'backups',
+            'retry_after' => (int) env('BACKUP_QUEUE_RETRY_AFTER', 8 * 3600),
+            'after_commit' => true,
+        ],
+
         'beanstalkd' => [
             'driver' => 'beanstalkd',
             'host' => env('BEANSTALKD_QUEUE_HOST', 'localhost'),

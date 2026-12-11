@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\BackupDownloadController;
 use App\Http\Controllers\EndpointWebhookController;
 use App\Http\Controllers\LocaleController;
 use App\Http\Controllers\StripeWebhookController;
@@ -21,3 +22,7 @@ Route::post('/stripe/webhook', StripeWebhookController::class)
 Route::post('/hooks/endpoints/{token}', EndpointWebhookController::class)
     ->middleware('throttle:60,1')
     ->name('hooks.endpoints');
+
+Route::get('/backups/download/{file}', BackupDownloadController::class)
+    ->middleware('signed')
+    ->name('backups.download');

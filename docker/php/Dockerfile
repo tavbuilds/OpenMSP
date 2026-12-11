@@ -4,6 +4,8 @@ FROM php:8.4-fpm-alpine
 RUN apk add --no-cache \
         bash git icu-dev libzip-dev zip unzip \
         postgresql-dev oniguruma-dev libpng-dev libjpeg-turbo-dev freetype-dev \
+        # WordPress backups: SFTP (rclone), encrypted snapshots (restic), SSH
+        restic rclone openssh-client sshpass \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install -j"$(nproc)" \
         pdo pdo_pgsql pgsql intl zip bcmath gd opcache exif pcntl
