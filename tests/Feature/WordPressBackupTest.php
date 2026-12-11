@@ -95,6 +95,8 @@ class WordPressBackupTest extends TestCase
             'wp-content/plugins/hello/hello.php' => "<?php\n/*\nPlugin Name: Hello\nVersion: 1.0\n*/\n",
             'wp-content/uploads/2026/shell.php' => '<?php @eval(base64_decode($_POST["x"]));',
             'wp-content/uploads/2026/photo.jpg' => 'jpeg',
+            'wp-content/uploads/astra/index.php' => '',
+            'wp-content/uploads/template-kits/index.php' => "<?php\n// Silence is golden.\n",
         ];
     }
 
@@ -203,6 +205,11 @@ class WordPressBackupTest extends TestCase
 
         $types = $run->findings->pluck('type')->all();
         $this->assertContains('php_in_uploads', $types);
+        $this->assertSame(
+            ['wp-content/uploads/2026/shell.php'],
+            $run->findings->where('type', 'php_in_uploads')->pluck('path')->values()->all(),
+            'empty and comment-only index.php files are not reported',
+        );
         $this->assertContains('malware_pattern', $types);
         $this->assertContains('core_unknown', $types);
         $this->assertNotContains('core_modified', $types, 'wp-settings.php matches WordPress.org after the re-download');

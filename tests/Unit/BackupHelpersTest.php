@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Backups\ExcludeRules;
 use App\Backups\Manifest;
+use App\Backups\Scan\Scanner;
 use App\Backups\Scan\Signatures;
 use App\Backups\Scan\WordfenceFeed;
 use App\Backups\WpConfig;
@@ -106,5 +107,20 @@ class BackupHelpersTest extends TestCase
         $clean = "<?php\nfunction hello() { return esc_html__( 'Hello', 'x' ); }\n";
         $hits = array_filter(Signatures::rules(), fn ($r) => in_array('php', $r['ext'], true) && preg_match($r['regex'], $clean));
         $this->assertSame([], $hits);
+    }
+
+    public function test_php_without_code_counts_as_harmless(): void
+    {
+        $this->assertTrue(Scanner::hasNoCode(''));
+        $this->assertTrue(Scanner::hasNoCode("\n"));
+        $this->assertTrue(Scanner::hasNoCode('<?php'));
+        $this->assertTrue(Scanner::hasNoCode("<?php\n// Silence is golden.\n"));
+        $this->assertTrue(Scanner::hasNoCode("<?php\n/**\n * Astra\n * @package Astra\n */\n\n// Silence is golden.\n?>\n"));
+
+        $this->assertFalse(Scanner::hasNoCode('<?php @eval(base64_decode($_POST["x"]));'));
+        $this->assertFalse(Scanner::hasNoCode("<?php // Silence is golden.\nsystem(\$_GET['c']);"));
+        $this->assertFalse(Scanner::hasNoCode('<?php echo 1;'));
+        $this->assertFalse(Scanner::hasNoCode('<html><body>phishing page</body></html>'));
+        $this->assertFalse(Scanner::hasNoCode('<?= $x ?>'));
     }
 }

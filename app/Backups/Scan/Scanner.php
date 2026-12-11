@@ -217,9 +217,11 @@ class Scanner
             }
 
             if (str_starts_with($path, 'wp-content/uploads/') && $this->isPhp($path)) {
-                $contents = $size <= 4096 ? (string) @file_get_contents($root.'/'.$path) : '';
-                $silence = $name === 'index.php' && $size < 200 && stripos($contents, 'silence') !== false;
-                if (! $silence) {
+                // Themes and plugins drop empty or comment-only index.php
+                // files into their upload folders so the folder cannot be
+                // listed. Without code they cannot do anything.
+                $harmless = $size <= 65536 && self::hasNoCode((string) @file_get_contents($root.'/'.$path));
+                if (! $harmless) {
                     $this->add('high', 'php_in_uploads', $path, __('PHP has no business in the uploads folder.'), [], $md5);
                 }
             }
@@ -329,6 +331,33 @@ class Scanner
                     ], $vuln['id'].'|'.$version);
             }
         }
+    }
+
+    /**
+     * True when a PHP file holds nothing that runs: empty, or only the
+     * opening tag, comments and whitespace ("Silence is golden").
+     */
+    public static function hasNoCode(string $contents): bool
+    {
+        if (trim($contents) === '') {
+            return true;
+        }
+
+        foreach (token_get_all($contents) as $token) {
+            if (! is_array($token)) {
+                return false; // any ; ( { and friends is code
+            }
+
+            [$id, $text] = $token;
+            $ignorable = in_array($id, [T_OPEN_TAG, T_CLOSE_TAG, T_COMMENT, T_DOC_COMMENT, T_WHITESPACE], true)
+                || ($id === T_INLINE_HTML && trim($text) === '');
+
+            if (! $ignorable) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function isPhp(string $path): bool
