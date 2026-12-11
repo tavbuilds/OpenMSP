@@ -51,8 +51,8 @@ class SiteConnection
     /** Pin the host key on first contact (trust on first use). */
     public function ensureHostKey(): void
     {
-        if (filled($this->site->sftp_host_key)) {
-            return;
+        if (filled($this->site->sftp_host_key) || $this->target->protocol->isFtp()) {
+            return; // FTP has no host key; FTPS relies on its certificate
         }
 
         $key = $this->target->scanHostKey($this->shell);
@@ -81,7 +81,7 @@ class SiteConnection
     /**
      * @param  list<string>  $args
      */
-    public function rclone(array $args, ?string $input = null, int $timeout = 3600, ?string $cwd = null): ProcessResult
+    public function rclone(array $args, ?string $input = null, int $timeout = 3600, ?string $cwd = null, ?callable $output = null): ProcessResult
     {
         $this->open();
 
@@ -91,6 +91,7 @@ class SiteConnection
             $cwd,
             $input,
             $timeout,
+            $output,
         );
     }
 

@@ -6,13 +6,16 @@ use App\Backups\BackupException;
 use App\Backups\BackupRunner;
 use App\Backups\DownloadBuilder;
 use App\Backups\KeyPair;
+use App\Backups\Scan\WordfenceFeed;
 use App\Backups\Scratch;
 use App\Backups\SftpTarget;
 use App\Backups\Shell;
 use App\Backups\SiteConnection;
 use App\Enums\BackupStatus;
 use App\Enums\BackupTrigger;
+use App\Enums\FindingSeverity;
 use App\Enums\SftpAuth;
+use App\Enums\SiteProtocol;
 use App\Filament\Resources\BackupSites\Pages\CreateBackupSite;
 use App\Filament\Resources\BackupSites\Pages\EditBackupSite;
 use App\Jobs\RunBackup;
@@ -21,8 +24,10 @@ use App\Models\User;
 use App\Notifications\BackupAlert;
 use App\Support\PlatformSettings;
 use Filament\Actions\Testing\TestAction;
+use Illuminate\Contracts\Process\ProcessResult;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Process\FakeProcessResult;
 use Illuminate\Process\PendingProcess;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\File;
@@ -39,6 +44,12 @@ class WordPressBackupTest extends TestCase
     use RefreshDatabase;
 
     private string $storage;
+
+    /** @var array<string, string> more files for the fake mirror */
+    private array $extraFiles = [];
+
+    /** @var array<string, string> more WordPress.org core checksums */
+    private array $extraChecksums = [];
 
     /** Exit code of the fake `restic backup`; 3 = saved, some files unreadable. */
     private int $resticBackupExit = 0;
@@ -95,12 +106,14 @@ class WordPressBackupTest extends TestCase
             'wp-content/plugins/hello/hello.php' => "<?php\n/*\nPlugin Name: Hello\nVersion: 1.0\n*/\n",
             'wp-content/uploads/2026/shell.php' => '<?php @eval(base64_decode($_POST["x"]));',
             'wp-content/uploads/2026/photo.jpg' => 'jpeg',
+            'wp-content/uploads/astra/index.php' => '',
+            'wp-content/uploads/template-kits/index.php' => "<?php\n// Silence is golden.\n",
         ];
     }
 
     private function fakeTools(array &$seen): void
     {
-        $files = $this->wordpress();
+        $files = $this->wordpress() + $this->extraFiles;
 
         Process::fake(function (PendingProcess $process) use ($files, &$seen) {
             $command = is_array($process->command) ? $process->command : [$process->command];
@@ -153,6 +166,7 @@ class WordPressBackupTest extends TestCase
             'api.wordpress.org/*' => Http::response(['checksums' => [
                 'wp-settings.php' => md5("<?php\n// settings\n"),
                 'wp-includes/version.php' => md5("<?php\n\$wp_version = '6.9';\n\$wp_local_package = 'nl_NL';\n"),
+                ...$this->extraChecksums,
             ]]),
             'downloads.wordpress.org/*' => Http::response('', 404),
         ]);
@@ -203,6 +217,11 @@ class WordPressBackupTest extends TestCase
 
         $types = $run->findings->pluck('type')->all();
         $this->assertContains('php_in_uploads', $types);
+        $this->assertSame(
+            ['wp-content/uploads/2026/shell.php'],
+            $run->findings->where('type', 'php_in_uploads')->pluck('path')->values()->all(),
+            'empty and comment-only index.php files are not reported',
+        );
         $this->assertContains('malware_pattern', $types);
         $this->assertContains('core_unknown', $types);
         $this->assertNotContains('core_modified', $types, 'wp-settings.php matches WordPress.org after the re-download');
@@ -547,5 +566,167 @@ class WordPressBackupTest extends TestCase
             ->assertHasErrors(['data.sftp_password']);
         $this->assertNull($site->fresh()->sftp_password);
         $this->assertSame(SftpAuth::Key, $site->fresh()->sftp_auth);
+    }
+
+    public function test_ftp_logins_use_rclones_ftp_backend(): void
+    {
+        $shell = new class extends Shell
+        {
+            public function run(array|string $command, array $env = [], ?string $cwd = null, ?string $input = null, int $timeout = 3600, ?callable $output = null): ProcessResult
+            {
+                return new FakeProcessResult(output: 'obscured');
+            }
+        };
+        $scratch = Scratch::make();
+
+        try {
+            $ftps = (new SftpTarget('ftp.example', 21, 'shop', 'pw', protocol: SiteProtocol::Ftps))->rcloneEnv('site', $scratch, $shell);
+            $this->assertSame('ftp', $ftps['RCLONE_CONFIG_SITE_TYPE']);
+            $this->assertSame('true', $ftps['RCLONE_CONFIG_SITE_EXPLICIT_TLS']);
+            $this->assertSame('obscured', $ftps['RCLONE_CONFIG_SITE_PASS']);
+            $this->assertArrayNotHasKey('RCLONE_CONFIG_SITE_NO_CHECK_CERTIFICATE', $ftps);
+
+            $implicit = (new SftpTarget('ftp.example', 990, 'shop', 'pw', protocol: SiteProtocol::Ftps, verifyTls: false))->rcloneEnv('site', $scratch, $shell);
+            $this->assertSame('true', $implicit['RCLONE_CONFIG_SITE_TLS']);
+            $this->assertSame('true', $implicit['RCLONE_CONFIG_SITE_NO_CHECK_CERTIFICATE']);
+
+            $plain = (new SftpTarget('ftp.example', 21, 'shop', 'pw', protocol: SiteProtocol::Ftp))->rcloneEnv('site', $scratch, $shell);
+            $this->assertArrayNotHasKey('RCLONE_CONFIG_SITE_EXPLICIT_TLS', $plain);
+            $this->assertArrayNotHasKey('RCLONE_CONFIG_SITE_TLS', $plain);
+
+            $this->expectException(BackupException::class);
+            (new SftpTarget('ftp.example', 21, 'shop', 'pw', protocol: SiteProtocol::Ftp))->sshCommand($scratch);
+        } finally {
+            $scratch->remove();
+        }
+    }
+
+    public function test_ftp_sites_cannot_use_the_ssh_method(): void
+    {
+        $this->actingAs(User::factory()->admin()->create());
+
+        Livewire::test(CreateBackupSite::class)
+            ->fillForm([
+                'name' => 'Alleen ftp',
+                'url' => 'https://ftp-only.example',
+                'protocol' => 'ftps',
+                'sftp_host' => 'ftp.ftp-only.example',
+                'sftp_port' => 21,
+                'sftp_username' => 'klant',
+                'sftp_password' => 'geheim',
+                'db_method' => 'ssh',
+                'retention_days' => 183,
+            ])
+            ->call('create')
+            ->assertHasFormErrors(['db_method']);
+
+        Livewire::test(CreateBackupSite::class)
+            ->fillForm([
+                'name' => 'Alleen ftp',
+                'url' => 'https://ftp-only.example',
+                'protocol' => 'ftps',
+                'sftp_host' => 'ftp.ftp-only.example',
+                'sftp_port' => 21,
+                'sftp_username' => 'klant',
+                'sftp_password' => 'geheim',
+                'db_method' => 'agent',
+                'retention_days' => 183,
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $site = BackupSite::query()->where('name', 'Alleen ftp')->firstOrFail();
+        $this->assertSame(SiteProtocol::Ftps, $site->protocol);
+        $this->assertContains('wp-content/uploads/mainwp/backup*/**', $site->excludePatterns());
+    }
+
+    public function test_a_site_added_after_three_gets_one_first_backup_not_two(): void
+    {
+        $this->travelTo(now()->setTime(11, 0));
+        $site = $this->site(['run_at' => '03:00']);
+
+        $this->assertTrue($site->isDue(), 'a new site gets its first backup straight away');
+
+        $site->runs()->create(['trigger' => BackupTrigger::Manual, 'status' => BackupStatus::Success]);
+        $this->assertFalse($site->fresh()->isDue(), 'a manual backup today counts');
+
+        $failed = $this->site(['name' => 'Other', 'run_at' => '03:00']);
+        $failed->runs()->create(['trigger' => BackupTrigger::Manual, 'status' => BackupStatus::Failed]);
+        $this->assertTrue($failed->fresh()->isDue(), 'a failed manual backup does not');
+
+        $this->travelTo(now()->addDay()->setTime(3, 1));
+        $this->assertTrue($site->fresh()->isDue(), 'the next night runs as usual');
+    }
+
+    public function test_vulnerabilities_are_grouped_per_component_and_nested_installs_are_checked(): void
+    {
+        Notification::fake();
+        $this->configureBox();
+        PlatformSettings::set(PlatformSettings::BACKUP_WORDFENCE_API_KEY, 'wf-key');
+        $feed = app(WordfenceFeed::class);
+        File::ensureDirectoryExists(dirname($feed->indexFile()));
+        file_put_contents($feed->indexFile(), json_encode([
+            'core:wordpress' => [
+                ['id' => 'a', 'title' => 'WordPress Core 4.1.0 - 6.9.1 - Unauthenticated SQL Injection', 'cve' => 'CVE-1', 'score' => null, 'rating' => null, 'ranges' => [['4.1.0', true, '6.9.1', true]], 'patched' => ['6.8.5', '6.9.2']],
+                ['id' => 'b', 'title' => 'WordPress Core 5.0 - 6.9.1 - Authenticated (Contributor+) Stored Cross-Site Scripting', 'cve' => null, 'score' => null, 'rating' => null, 'ranges' => [['5.0', true, '6.9.1', true]], 'patched' => ['6.9.2']],
+                ['id' => 'c', 'title' => 'WordPress Core - All Known Versions - Cleartext Storage of wp_signups.activation_key', 'cve' => null, 'score' => null, 'rating' => null, 'ranges' => [['*', true, '*', true]], 'patched' => []],
+            ],
+        ]));
+
+        $site = $this->site();
+        $seen = [];
+        $this->extraFiles = [
+            'events-old/wp-settings.php' => "<?php\n// settings\n",
+            'events-old/wp-includes/version.php' => "<?php\n\$wp_version = '6.9';\n\$wp_local_package = 'nl_NL';\n",
+            'events-old/wp-includes/Text/Diff/Engine/shell.php' => "<?php\n// diff engine\n",
+            'wp-content/uploads/astra/index.php' => '',
+        ];
+        $this->extraChecksums = ['wp-includes/Text/Diff/Engine/shell.php' => md5("<?php\n// diff engine\n")];
+        $this->fakeTools($seen);
+
+        $run = app(BackupRunner::class)->start($site, BackupTrigger::Manual);
+        $vulnerable = $run->findings->where('type', 'vulnerable');
+
+        // One finding per WordPress install, plus one info for the issue
+        // that every version has.
+        $main = $vulnerable->first(fn ($f) => $f->path === null && $f->severity !== FindingSeverity::Info);
+        $this->assertNotNull($main);
+        $this->assertSame(FindingSeverity::Critical, $main->severity);
+        $this->assertCount(2, $main->details['vulnerabilities']);
+        $this->assertSame('6.9.2', $main->details['update_to']);
+        $this->assertStringContainsString('6.9.2', $main->message);
+        $this->assertNotNull($vulnerable->first(fn ($f) => $f->path === null && $f->severity === FindingSeverity::Info));
+
+        $nested = $vulnerable->first(fn ($f) => $f->path === 'events-old/' && $f->severity !== FindingSeverity::Info);
+        $this->assertNotNull($nested, 'the WordPress in events-old is checked too');
+        $this->assertContains('events-old/', $run->scan_summary['nested']);
+
+        // The real WordPress file named shell.php is verified, not flagged.
+        $this->assertFalse($run->findings->contains(fn ($f) => $f->path === 'events-old/wp-includes/Text/Diff/Engine/shell.php'));
+        $this->assertFalse($run->findings->contains(fn ($f) => $f->path === 'wp-content/uploads/astra/index.php'));
+
+        // The info finding does not count as open or as an update.
+        $this->assertSame(2, $site->updatesNeededCount());
+    }
+
+    public function test_ok_for_all_sites_keeps_the_finding_quiet_on_other_sites(): void
+    {
+        Notification::fake();
+        $this->configureBox();
+        User::factory()->admin()->create();
+        $seen = [];
+        $this->fakeTools($seen);
+
+        $first = $this->site();
+        $run = app(BackupRunner::class)->start($first, BackupTrigger::Manual);
+        $finding = $run->findings()->where('type', 'php_in_uploads')->firstOrFail();
+        $finding->forceFill(['acknowledged_at' => now(), 'acknowledged_globally' => true])->save();
+
+        $second = $this->site(['name' => 'Second']);
+        $other = app(BackupRunner::class)->start($second, BackupTrigger::Manual);
+
+        $twin = $other->findings()->where('fingerprint', $finding->fingerprint)->firstOrFail();
+        $this->assertNotNull($twin->acknowledged_at);
+        $this->assertTrue($twin->acknowledged_globally);
     }
 }

@@ -4,8 +4,11 @@ namespace Tests\Unit;
 
 use App\Backups\ExcludeRules;
 use App\Backups\Manifest;
+use App\Backups\Scan\Scanner;
 use App\Backups\Scan\Signatures;
+use App\Backups\Scan\VulnerabilitySeverity;
 use App\Backups\Scan\WordfenceFeed;
+use App\Backups\Shell;
 use App\Backups\WpConfig;
 use PHPUnit\Framework\TestCase;
 
@@ -106,5 +109,71 @@ class BackupHelpersTest extends TestCase
         $clean = "<?php\nfunction hello() { return esc_html__( 'Hello', 'x' ); }\n";
         $hits = array_filter(Signatures::rules(), fn ($r) => in_array('php', $r['ext'], true) && preg_match($r['regex'], $clean));
         $this->assertSame([], $hits);
+    }
+
+    public function test_php_without_code_counts_as_harmless(): void
+    {
+        $this->assertTrue(Scanner::hasNoCode(''));
+        $this->assertTrue(Scanner::hasNoCode("\n"));
+        $this->assertTrue(Scanner::hasNoCode('<?php'));
+        $this->assertTrue(Scanner::hasNoCode("<?php\n// Silence is golden.\n"));
+        $this->assertTrue(Scanner::hasNoCode("<?php\n/**\n * Astra\n * @package Astra\n */\n\n// Silence is golden.\n?>\n"));
+
+        $this->assertFalse(Scanner::hasNoCode('<?php @eval(base64_decode($_POST["x"]));'));
+        $this->assertFalse(Scanner::hasNoCode("<?php // Silence is golden.\nsystem(\$_GET['c']);"));
+        $this->assertFalse(Scanner::hasNoCode('<?php echo 1;'));
+        $this->assertFalse(Scanner::hasNoCode('<html><body>phishing page</body></html>'));
+        $this->assertFalse(Scanner::hasNoCode('<?= $x ?>'));
+    }
+
+    public function test_vulnerability_severity_follows_what_an_attacker_gets_and_who(): void
+    {
+        $this->assertSame('critical', VulnerabilitySeverity::fromTitle('WordPress Core 4.1.0 - 7.1.4 - Unauthenticated SQL Injection via Nested WP_Meta_Query Relation'));
+        $this->assertSame('critical', VulnerabilitySeverity::fromTitle('WordPress Core 4.7.0 - 7.1.3 - Unauthenticated Upgrade-Window Staged-Installer Remote Code Execution'));
+        $this->assertSame('high', VulnerabilitySeverity::fromTitle('UpdraftPlus <= 2.26.15.0 - Authenticated (Subscriber+) Second-Order SQL Injection to Remote Code Execution'));
+        $this->assertSame('high', VulnerabilitySeverity::fromTitle('Elementor <= 4.3.5 - Unauthenticated Stored Cross-Site Scripting'));
+        $this->assertSame('medium', VulnerabilitySeverity::fromTitle('Elementor <= 4.3.4 - Authenticated (Contributor+) Stored Cross-Site Scripting'));
+        $this->assertSame('medium', VulnerabilitySeverity::fromTitle('Duplicator < 5.1.0 - Reflected Cross-Site Scripting'));
+        $this->assertSame('medium', VulnerabilitySeverity::fromTitle('WordPress Core 4.3.0 - 7.1.4 - Authenticated (Administrator+) Privilege Escalation to Super Administrator'));
+        $this->assertSame('low', VulnerabilitySeverity::fromTitle('Secure Custom Fields <= 6.9.7 - Authenticated (Contributor+) Information Exposure'));
+        $this->assertSame('high', VulnerabilitySeverity::fromTitle('Core 5.9.0 - 7.1.4 - Cross-Site Request Forgery to Administrator Account Creation'));
+
+        // A real score wins over the title.
+        $this->assertSame('critical', VulnerabilitySeverity::of(['score' => 9.8, 'title' => 'Reflected Cross-Site Scripting']));
+        $this->assertSame('low', VulnerabilitySeverity::of(['score' => 3.1, 'title' => 'Unauthenticated SQL Injection']));
+    }
+
+    public function test_the_update_target_is_the_first_fix_on_the_installed_line(): void
+    {
+        $patched = ['4.7.39', '6.8.12', '6.9.11', '7.0.8', '7.1.4'];
+
+        $this->assertSame('7.1.4', Scanner::firstFixAfter('7.1.3', $patched));
+        $this->assertSame('6.9.11', Scanner::firstFixAfter('6.9.2', $patched));
+        $this->assertNull(Scanner::firstFixAfter('7.1.4', $patched));
+        $this->assertSame('2.26.16.0', Scanner::firstFixAfter('2.26.14.0', ['2.26.16.0']));
+    }
+
+    public function test_comments_are_blanked_without_moving_lines(): void
+    {
+        $code = "<?php\n/**\n * Example: include 'https://example.com/x.php';\n */\n\$a = 1;\n// eval(base64_decode(\$_POST['x']));\necho \$a;\n";
+        $clean = Scanner::withoutComments($code);
+
+        $this->assertStringNotContainsString('https://', $clean);
+        $this->assertStringNotContainsString('eval', $clean);
+        $this->assertSame(substr_count($code, "\n"), substr_count($clean, "\n"));
+        $this->assertStringContainsString('$a = 1;', $clean);
+    }
+
+    public function test_double_extensions_are_about_disguised_files_only(): void
+    {
+        $this->assertNull(Signatures::suspiciousName('wp-content/plugins/duplicator/classes/utilities/class.u.zip.php'));
+        $this->assertNotNull(Signatures::suspiciousName('wp-content/uploads/2026/invoice.pdf.php'));
+        $this->assertNotNull(Signatures::suspiciousName('wp-content/uploads/2026/logo.png.php'));
+    }
+
+    public function test_rclone_progress_lines_are_recognised(): void
+    {
+        $this->assertSame('320.000 MiB / 1.234 GiB, 26%, 5.000 MiB/s, ETA 3m0s', Shell::progressIn('2026/12/11 11:50:00 ERROR :   320.000 MiB / 1.234 GiB, 26%, 5.000 MiB/s, ETA 3m0s'));
+        $this->assertNull(Shell::progressIn('2026/12/11 11:50:00 ERROR : wp-config.php: permission denied'));
     }
 }

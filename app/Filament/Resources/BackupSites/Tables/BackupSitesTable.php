@@ -33,6 +33,13 @@ class BackupSitesTable
                     ->state(fn (BackupSite $record): int => $record->openFindingsCount())
                     ->badge()
                     ->color(fn (int $state): string => $state > 0 ? 'danger' : 'success'),
+                TextColumn::make('updates')
+                    ->label(__('Updates'))
+                    ->state(fn (BackupSite $record): int => $record->updatesNeededCount())
+                    ->badge()
+                    ->formatStateUsing(fn (int $state): string => $state > 0 ? (string) $state : '—')
+                    ->color(fn (int $state): string => $state > 0 ? 'warning' : 'gray')
+                    ->tooltip(__('Plugins, themes or WordPress versions with known vulnerabilities that an update fixes.')),
                 TextColumn::make('run_at')
                     ->label(__('Time'))
                     ->state(fn (BackupSite $record) => $record->runTime())

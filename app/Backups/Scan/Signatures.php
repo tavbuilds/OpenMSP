@@ -114,14 +114,14 @@ final class Signatures
             ],
             [
                 'id' => 'hex_strings',
-                'severity' => 'medium',
+                'severity' => 'low',
                 'label' => 'Long hex-escaped string',
                 'regex' => '/(?:\\\\x[0-9a-f]{2}){40,}/i',
                 'ext' => $php,
             ],
             [
                 'id' => 'long_base64',
-                'severity' => 'medium',
+                'severity' => 'low',
                 'label' => 'Very long base64 string',
                 'regex' => '/["\'][A-Za-z0-9+\/]{3000,}={0,2}["\']/',
                 'ext' => $php,
@@ -154,7 +154,9 @@ final class Signatures
             return 'Known malware file name';
         }
 
-        if (preg_match('/\.(?:jpe?g|png|gif|ico|txt|zip|pdf)\.php\d?$/', $name)) {
+        // A picture or document that is really PHP. Not ".zip.php": plugins
+        // name their zip helper classes like that (class.u.zip.php).
+        if (preg_match('/\.(?:jpe?g|png|gif|webp|bmp|ico|svg|txt|pdf|docx?|xlsx?)\.php\d?$/', $name)) {
             return 'Double extension';
         }
 

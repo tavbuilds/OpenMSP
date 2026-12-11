@@ -37,6 +37,7 @@ class Shell
         ?string $cwd = null,
         ?string $input = null,
         int $timeout = 3600,
+        ?callable $output = null,
     ): ProcessResult {
         $pending = Process::timeout($timeout)
             ->env($env + $this->baseEnv());
@@ -48,7 +49,7 @@ class Shell
             $pending = $pending->input($input);
         }
 
-        return $pending->run($command);
+        return $pending->run($command, $output);
     }
 
     /**
@@ -77,9 +78,24 @@ class Shell
     public function explain(ProcessResult $result): string
     {
         $text = trim($result->errorOutput()) ?: trim($result->output());
-        $lines = array_slice(array_values(array_filter(explode("\n", $text), fn ($l) => trim($l) !== '')), -6);
+        // Progress lines from rclone say nothing about what went wrong.
+        $lines = array_slice(array_values(array_filter(
+            explode("\n", $text),
+            fn ($l) => trim($l) !== '' && ! self::isProgress($l),
+        )), -6);
 
         return $this->redact(implode("\n", $lines) ?: 'exit code '.$result->exitCode());
+    }
+
+    /** rclone --stats-one-line: "320 MiB / 1.2 GiB, 26%, 5 MiB/s, ETA 3m". */
+    public static function progressIn(string $line): ?string
+    {
+        return preg_match('#([\d.]+ [KMGT]?i?B / [\d.]+ [KMGT]?i?B, [^\r\n]*)#', $line, $m) === 1 ? trim($m[1]) : null;
+    }
+
+    private static function isProgress(string $line): bool
+    {
+        return self::progressIn($line) !== null;
     }
 
     public function redact(string $text): string

@@ -108,7 +108,22 @@ class BackupRunner
             }
 
             // 3. Files
+            $run->appendLog('Downloading changed files…');
+            $run->save();
             $filter = $connection->scratch()->write('filter.txt', $rules->rcloneFilter());
+            // rclone reports its progress every minute; that goes into the
+            // log so a long first download does not look stuck.
+            $lastProgress = 0;
+            $progress = function (string $type, string $buffer) use ($run, &$lastProgress): void {
+                foreach (explode("\n", $buffer) as $line) {
+                    $stats = Shell::progressIn($line);
+                    if ($stats !== null && time() - $lastProgress >= 50) {
+                        $lastProgress = time();
+                        $run->appendLog('Downloading: '.$stats);
+                        $run->save();
+                    }
+                }
+            };
             $sync = $connection->rclone([
                 'sync', $connection->remote(), $mirror,
                 '--filter-from', $filter,
@@ -118,7 +133,10 @@ class BackupRunner
                 '--checkers', '8',
                 '--retries', '3',
                 '--low-level-retries', '10',
-            ], timeout: 6 * 3600);
+                '--stats', '60s',
+                '--stats-one-line',
+                '--stats-log-level', 'ERROR',
+            ], timeout: 6 * 3600, output: $progress);
 
             if (! $sync->successful()) {
                 $message = $shell->explain($sync);
@@ -261,9 +279,16 @@ class BackupRunner
             ->get(['fingerprint', 'acknowledged_at', 'acknowledged_by'])
             ->keyBy('fingerprint');
 
+        // "OK for all sites" counts on every site.
+        $global = BackupFinding::query()
+            ->where('acknowledged_globally', true)
+            ->whereNotNull('acknowledged_at')
+            ->get(['fingerprint', 'acknowledged_at', 'acknowledged_by'])
+            ->keyBy('fingerprint');
+
         foreach ($findings as $finding) {
             $fingerprint = hash('sha256', $finding['type'].'|'.($finding['path'] ?? '').'|'.($finding['basis'] ?? $finding['message']));
-            $ack = $acknowledged->get($fingerprint);
+            $ack = $acknowledged->get($fingerprint) ?? $global->get($fingerprint);
 
             $run->findings()->create([
                 'backup_site_id' => $site->getKey(),
@@ -275,6 +300,7 @@ class BackupRunner
                 'fingerprint' => $fingerprint,
                 'acknowledged_at' => $ack?->acknowledged_at,
                 'acknowledged_by' => $ack?->acknowledged_by,
+                'acknowledged_globally' => $global->has($fingerprint),
             ]);
         }
     }
